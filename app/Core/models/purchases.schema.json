@@ -1,0 +1,113 @@
+{
+  "module": "purchases",
+  "table": "purchases",
+  "caption": "Purchases",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Purchase ID", "form": false, "list": false },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Organisation" },
+    "vendor_id": { "type": "int", "relation": "belongsTo", "model": "vendors", "caption": "Vendor" },
+    "purchase_head": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "master_items",
+      "caption": "Purchase Head",
+      "quick_create": true,
+      "quick_create_label": "Add Purchase Head"
+    },
+    "reg_no": { "type": "varchar", "length": 50, "caption": "Registration #" },
+    "invoice_no": { "type": "varchar", "length": 100, "caption": "Invoice #" },
+    "bill_date": { "type": "date", "caption": "Bill Date", "default_today": true },
+    "entry_date": { "type": "date", "caption": "Entry Date", "default_today": true },
+    "due_date": {
+      "type": "date",
+      "caption": "Due Date",
+      "help": "Defaults to entry date + 7 days",
+      "default_from_field": "entry_date",
+      "default_offset_days": 7
+    },
+    "purchase_type": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "goods", "label": "Goods" },
+        { "value": "services", "label": "Services" }
+      ],
+      "caption": "Purchase Type"
+    },
+    "amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Amount" },
+    "tax_amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Tax Amount" },
+    "total_payable": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Total Payable" },
+    "status": {
+      "type": "varchar",
+      "length": 20,
+      "default": "draft",
+      "input": "select",
+      "options": [
+        { "value": "draft", "label": "Draft" },
+        { "value": "approved", "label": "Approved" },
+        { "value": "billed", "label": "Billed" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted",
+      "form": false,
+      "list": false
+    },
+    "created": { "type": "timestamp", "default": "CURRENT_TIMESTAMP", "caption": "Created", "form": false, "list": false },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated",
+      "form": false,
+      "list": false
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By", "form": false, "list": false },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By", "form": false, "list": false }
+  },
+  "required": [
+    "org_id",
+    "company_id",
+    "vendor_id",
+    "purchase_head",
+    "invoice_no",
+    "bill_date",
+    "entry_date",
+    "amount",
+    "total_payable"
+  ],
+  "tax_integration": {
+    "enabled": true,
+    "mode": "multiple",
+    "taxable_field": "amount",
+    "total_field": "total_payable",
+    "tax_total_field": "tax_amount",
+    "after_field": "amount",
+    "scale": 2,
+    "percent_scale": 4,
+    "default_rates": []
+  },
+  "accounts_integration": true,
+  "accounts_integration_voucher": {
+    "voucher_type": "purchase",
+    "date_field": "entry_date",
+    "amount_field": "total_payable",
+    "party_model": "vendors",
+    "party_field": "vendor_id",
+    "description_fields": ["invoice_no", "reg_no"]
+  },
+  "approval_matrix_integration": {
+    "enabled": true,
+    "approval_level": 2
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "module": "departments",
+  "table": "departments",
+  "caption": "Departments",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Department ID" },
+    "name": { "type": "string", "length": 255, "unique": true, "caption": "Department Name" },
+    "location": { "type": "string", "length": 255, "caption": "Location" },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Active" },
+        { "value": 0, "label": "Inactive" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted"
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created"
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated"
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By" },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By" }
+  },
+  "required": ["id", "name", "location"]
+}

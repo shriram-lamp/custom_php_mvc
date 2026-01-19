@@ -1,0 +1,111 @@
+{
+    "module": "tax_rate_master",
+    "table": "tax_rate_master",
+    "caption": "Tax Rate Master",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "ID",
+            "form": false,
+            "list": false
+        },
+        "tax_master_id": {
+            "type": "int",
+            "relation": "belongsTo",
+            "model": "tax_master",
+            "caption": "Tax Master"
+        },
+        "rate_label": {
+            "type": "varchar",
+            "length": 100,
+            "caption": "Rate Label"
+        },
+        "tax_rate": {
+            "type": "decimal",
+            "precision": 10,
+            "scale": 4,
+            "caption": "Rate (%)"
+        },
+        "effective_from": {
+            "type": "date",
+            "caption": "Effective From"
+        },
+        "effective_to": {
+            "type": "date",
+            "nullable": true,
+            "caption": "Effective To"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "input": "select",
+            "options": [
+                {
+                    "value": 1,
+                    "label": "Active"
+                },
+                {
+                    "value": 0,
+                    "label": "Inactive"
+                }
+            ],
+            "caption": "Status"
+        },
+        "is_deleted": {
+            "type": "int",
+            "default": 0,
+            "input": "select",
+            "options": [
+                {
+                    "value": 0,
+                    "label": "No"
+                },
+                {
+                    "value": 1,
+                    "label": "Yes"
+                }
+            ],
+            "caption": "Deleted",
+            "form": false,
+            "list": false
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created",
+            "form": false,
+            "list": false
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated",
+            "form": false,
+            "list": false
+        },
+        "createdby": {
+            "type": "int",
+            "nullable": true,
+            "caption": "Created By",
+            "form": false,
+            "list": false
+        },
+        "updatedby": {
+            "type": "int",
+            "nullable": true,
+            "caption": "Updated By",
+            "form": false,
+            "list": false
+        }
+    },
+    "required": [
+        "tax_master_id",
+        "rate_label",
+        "tax_rate",
+        "effective_from"
+    ]
+}

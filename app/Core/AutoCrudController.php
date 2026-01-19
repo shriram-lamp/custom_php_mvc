@@ -1,0 +1,1621 @@
+<?php
+require_once __DIR__ . '/Controller.php';
+require_once __DIR__ . '/FormBuilder.php';
+require_once __DIR__ . '/../AccessControl/AccessControl.php';
+require_once __DIR__ . '/../Accounting/AccountIntegration.php';
+require_once __DIR__ . '/../Accounting/AccountVoucherIntegration.php';
+require_once __DIR__ . '/../Accounting/TaxEngine.php';
+require_once __DIR__ . '/../Approval/ApprovalEngine.php';
+
+// Auto CRUD controller, can be overridden by user-defined controller
+class AutoCrudController extends Controller {
+    protected $model;
+    protected $schema;
+    protected $table;
+    protected $pendingTaxLines = [];
+    protected $taxIntegrationActive = false;
+
+    public function __construct($modelName) {
+        $schemaDir = __DIR__ . '/models/';
+        $modelLower = strtolower($modelName);
+        $schemaPath = $schemaDir . $modelLower . '.schema.json';
+        if (!file_exists($schemaPath)) {
+            $matches = glob($schemaDir . '*_' . $modelLower . '.schema.json');
+            if (!empty($matches)) {
+                $schemaPath = $matches[0];
+            }
+        }
+        if (!file_exists($schemaPath)) {
+            throw new Exception('Schema not found for ' . $modelName);
+        }
+        $this->schema = json_decode(file_get_contents($schemaPath), true);
+        $this->table = $this->schema['table'];
+        $modelClass = $modelName;
+        $modelFile = __DIR__ . '/../Models/' . $modelClass . '.php';
+        if (class_exists($modelClass)) {
+            $this->model = new $modelClass();
+        } elseif (file_exists($modelFile)) {
+            require_once $modelFile;
+            $this->model = new $modelClass();
+        } else {
+            require_once __DIR__ . '/Model.php';
+            $this->model = new class extends Model {
+                // Generic model fallback
+            };
+        }
+    }
+
+    public function index() {
+        if (!AccessControl::can($this->table, 'index')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit;
+        }
+        // If schema['list'] is set to 'dynamic', redirect to dynamic()
+        if (($this->schema['list'] ?? 'index') === 'dynamic') {
+            return $this->dynamic();
+        }
+        $whereClause = $this->schemaHasField('is_deleted') ? ' WHERE is_deleted = 0' : '';
+        $stmt = $this->model->db->query('SELECT * FROM ' . $this->table . $whereClause);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $content = $this->renderTable($rows);
+        $this->render('layout', ['content' => $content]);
+    }
+
+    public function dynamic() {
+        if (!AccessControl::can($this->table, 'index')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit;
+        }
+        $whereClause = $this->schemaHasField('is_deleted') ? ' WHERE is_deleted = 0' : '';
+        $stmt = $this->model->db->query('SELECT * FROM ' . $this->table . $whereClause);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
+        $perPage = isset($_GET['perPage']) ? (int)$_GET['perPage'] : 10;
+        $search = isset($_GET['search']) ? $_GET['search'] : '';
+        $content = $this->renderDynamicTable($rows, $page, $perPage, $search);
+        $this->render('layout', ['content' => $content]);
+    }
+
+    public function show($id) {
+        if (!AccessControl::can($this->table, 'show')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit;
+        }
+        $sql = 'SELECT * FROM ' . $this->table . ' WHERE id = ?';
+        $params = [$id];
+        if ($this->schemaHasField('is_deleted')) {
+            $sql .= ' AND is_deleted = 0';
+        }
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute($params);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            $content = $this->renderTable([$row]);
+        } else {
+            $content = '<div class="alert alert-warning">Record not found.</div>';
+        }
+        $this->render('layout', ['content' => $content]);
+    }
+
+    public function create() {
+        if (!AccessControl::can($this->table, 'create')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit; // Prevent further execution
+        }
+        $form = FormBuilder::build($this->schema);
+        if ($this->shouldUseModalForms() && $this->isModalRequest()) {
+            echo $form;
+            return;
+        }
+        $this->render('layout', ['content' => $form]);
+    }
+
+    public function store($data) {
+        if (!AccessControl::can($this->table, 'store')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit;
+        }
+        $data = $this->prepareTaxIntegrationRequest($data);
+        $insertData = $this->buildInsertPayload($data);
+        if (empty($insertData)) {
+            $this->redirectToIndex();
+        }
+        $columns = array_keys($insertData);
+        $placeholders = implode(',', array_fill(0, count($columns), '?'));
+        $columnSql = implode(',', array_map(function ($col) {
+            return '`' . $col . '`';
+        }, $columns));
+        $sql = 'INSERT INTO ' . $this->table . ' (' . $columnSql . ') VALUES (' . $placeholders . ')';
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute(array_values($insertData));
+        $newId = (int) $this->model->db->lastInsertId();
+        if ($newId > 0) {
+            $this->syncAccountsIntegration($newId);
+            $this->syncHasManyRelations($newId, $data);
+            if ($this->taxIntegrationActive) {
+                TaxEngine::persistLines($this->model->db, $this->schema, $newId, $this->pendingTaxLines, $this->currentUserId());
+            }
+            $this->syncVoucherIntegration($newId, $this->currentUserId());
+            $recordForApproval = $this->fetchRecordById($newId) ?? array_merge($insertData, ['id' => $newId]);
+            ApprovalEngine::syncMatrix($this->model->db, $this->schema, $recordForApproval, $this->currentUserId());
+        }
+        if ($this->isQuickCreateRequest()) {
+            $this->respondQuickCreateSuccess($newId);
+        }
+        $this->redirectToIndex();
+    }
+
+    public function edit($id) {
+        if (!AccessControl::can($this->table, 'edit')) {
+            http_response_code(403);
+             $php_errormsg = '<div class="alert alert-danger m-4">Access denied to Edit action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit; // Prevent further execution
+        }
+        $sql = 'SELECT * FROM ' . $this->table . ' WHERE id = ?';
+        $params = [$id];
+        if ($this->schemaHasField('is_deleted')) {
+            $sql .= ' AND is_deleted = 0';
+        }
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute($params);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        $form = FormBuilder::build($this->schema, $row);
+        if ($this->shouldUseModalForms() && $this->isModalRequest()) {
+            echo $form;
+            return;
+        }
+        $this->render('layout', ['content' => $form]);
+    }
+
+    public function update($id, $data) {
+        if (!AccessControl::can($this->table, 'update')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit;
+        }
+        if ($this->handleApprovalInlineAction((int) $id, $data)) {
+            return;
+        }
+        $data = $this->prepareTaxIntegrationRequest($data);
+        $updateData = $this->buildUpdatePayload($data);
+        if (empty($updateData)) {
+            $this->redirectToIndex();
+        }
+        $set = [];
+        $values = [];
+        foreach ($updateData as $field => $value) {
+            $set[] = '`' . $field . '` = ?';
+            $values[] = $value;
+        }
+        $sql = 'UPDATE ' . $this->table . ' SET ' . implode(', ', $set) . ' WHERE id = ?';
+        if ($this->schemaHasField('is_deleted')) {
+            $sql .= ' AND is_deleted = 0';
+        }
+        $values[] = $id;
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute($values);
+        $this->syncAccountsIntegration((int) $id);
+        $this->syncHasManyRelations((int) $id, $data);
+        if ($this->taxIntegrationActive) {
+            TaxEngine::persistLines($this->model->db, $this->schema, (int) $id, $this->pendingTaxLines, $this->currentUserId());
+        }
+        $this->syncVoucherIntegration((int) $id, $this->currentUserId());
+        $recordForApproval = $this->fetchRecordById((int) $id);
+        if ($recordForApproval) {
+            ApprovalEngine::syncMatrix($this->model->db, $this->schema, $recordForApproval, $this->currentUserId());
+        }
+        $this->redirectToIndex();
+    }
+
+    public function delete($id) {
+        if (!AccessControl::can($this->table, 'delete')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit;
+        }
+        if ($this->schemaHasField('is_deleted')) {
+            $set = ['is_deleted = 1'];
+            $values = [];
+            if ($this->schemaHasField('status')) {
+                $set[] = 'status = 0';
+            }
+            if ($this->schemaHasField('updated')) {
+                $set[] = 'updated = ?';
+                $values[] = date('Y-m-d H:i:s');
+            }
+            if ($this->schemaHasField('updatedby')) {
+                $set[] = 'updatedby = ?';
+                $values[] = $this->currentUserId();
+            }
+            $values[] = $id;
+            $sql = 'UPDATE ' . $this->table . ' SET ' . implode(', ', $set) . ' WHERE id = ?';
+            $stmt = $this->model->db->prepare($sql);
+            $stmt->execute($values);
+        } else {
+            $stmt = $this->model->db->prepare('DELETE FROM ' . $this->table . ' WHERE id = ?');
+            $stmt->execute([$id]);
+        }
+        $this->deleteHasManyRelations((int) $id);
+        if (TaxEngine::getConfig($this->schema)) {
+            TaxEngine::deleteLines($this->model->db, $this->schema, (int) $id, $this->currentUserId());
+        }
+        ApprovalEngine::deleteLines($this->model->db, $this->schema, (int) $id, $this->currentUserId());
+        $this->deactivateAccountsIntegration((int) $id);
+        $this->deactivateVoucherIntegration((int) $id);
+        $this->redirectToIndex();
+    }
+
+    public function toggleStatus($id) {
+        if (!AccessControl::can($this->table, 'update')) {
+            http_response_code(403);
+            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $php_errormsg]);
+            exit;
+        }
+        if (!$this->schemaHasField('status')) {
+            $this->redirectToIndex();
+        }
+        $desired = isset($_GET['value']) ? (int) $_GET['value'] : null;
+        if ($desired === null) {
+            $stmt = $this->model->db->prepare('SELECT status FROM ' . $this->table . ' WHERE id = ?');
+            $stmt->execute([$id]);
+            $current = (int) $stmt->fetchColumn();
+            $desired = $current === 1 ? 0 : 1;
+        }
+        $desired = $desired ? 1 : 0;
+        $set = ['status = ?'];
+        $values = [$desired];
+        if ($this->schemaHasField('updated')) {
+            $set[] = 'updated = ?';
+            $values[] = date('Y-m-d H:i:s');
+        }
+        if ($this->schemaHasField('updatedby')) {
+            $set[] = 'updatedby = ?';
+            $values[] = $this->currentUserId();
+        }
+        $values[] = $id;
+        $sql = 'UPDATE ' . $this->table . ' SET ' . implode(', ', $set) . ' WHERE id = ?';
+        if ($this->schemaHasField('is_deleted')) {
+            $sql .= ' AND is_deleted = 0';
+        }
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute($values);
+        $this->syncAccountsIntegration((int) $id);
+        $this->syncVoucherIntegration((int) $id, $this->currentUserId());
+        $this->redirectBackOrIndex();
+    }
+
+    public function bulkPayment(): void
+    {
+        if ($this->table !== 'bills') {
+            http_response_code(404);
+            echo 'Action not available.';
+            return;
+        }
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            echo 'Method not allowed.';
+            return;
+        }
+        if (!AccessControl::can('payments', 'store')) {
+            http_response_code(403);
+            echo 'Access denied.';
+            return;
+        }
+
+        $billIds = [];
+        $rawIds = $_POST['bill_ids'] ?? '';
+        $candidates = is_array($rawIds) ? $rawIds : (preg_split('/[,\s]+/', (string) $rawIds) ?: []);
+        foreach ($candidates as $candidate) {
+            $id = (int) $candidate;
+            if ($id > 0) {
+                $billIds[$id] = $id;
+            }
+        }
+        $billIds = array_values($billIds);
+        if (empty($billIds)) {
+            $this->redirectAfterBulkPayment('error', 'Select at least one bill.');
+        }
+
+        $firmId = (int) ($_POST['firm_id'] ?? 0);
+        $companyId = (int) ($_POST['company_id'] ?? 0);
+        $paymentMode = (int) ($_POST['payment_mode'] ?? 0);
+        $paymentDate = trim($_POST['payment_date'] ?? '');
+        $paymentSchema = $this->loadSchemaByModel('payments') ?: [];
+        $typeOptions = [];
+        if (!empty($paymentSchema['fields']['payment_type']['options']) && is_array($paymentSchema['fields']['payment_type']['options'])) {
+            foreach ($paymentSchema['fields']['payment_type']['options'] as $opt) {
+                if (is_array($opt)) {
+                    $value = $opt['value'] ?? null;
+                    $label = $opt['label'] ?? $value;
+                } else {
+                    $value = $opt;
+                    $label = $opt;
+                }
+                if ($value !== null) {
+                    $typeOptions[(string) $value] = (string) $label;
+                }
+            }
+        }
+        if (empty($typeOptions)) {
+            $typeOptions = ['bill_payment' => 'Bill Payment'];
+        }
+        $paymentType = (string) ($_POST['payment_type'] ?? array_key_first($typeOptions));
+        if (!isset($typeOptions[$paymentType])) {
+            $paymentType = array_key_first($typeOptions);
+        }
+        $paymentRefNo = trim($_POST['payment_ref_no'] ?? '');
+        $remark = trim($_POST['remark'] ?? '');
+        $vendorOverride = (int) ($_POST['vendor_override'] ?? 0);
+        $amountOverride = isset($_POST['amount_override']) && $_POST['amount_override'] !== '' ? (float) $_POST['amount_override'] : 0.0;
+        if ($amountOverride < 0) {
+            $amountOverride = 0.0;
+        }
+
+        if ($firmId <= 0 || $companyId <= 0 || $paymentMode <= 0 || $paymentDate === '') {
+            $this->redirectAfterBulkPayment('error', 'Please complete all payment details.');
+        }
+
+        $placeholders = implode(',', array_fill(0, count($billIds), '?'));
+        $sql = 'SELECT id, consignee_id, net_payable FROM ' . $this->table . ' WHERE id IN (' . $placeholders . ')';
+        if ($this->schemaHasField('is_deleted')) {
+            $sql .= ' AND (is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute($billIds);
+        $bills = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($bills) !== count($billIds)) {
+            $this->redirectAfterBulkPayment('error', 'Some bills could not be loaded.');
+        }
+
+        $userId = $this->currentUserId();
+        $columns = ['firm_id', 'company_id', 'vendor_id', 'bill_id', 'amount', 'payment_date', 'payment_mode', 'payment_type', 'payment_ref_no', 'remark', 'createdby', 'updatedby'];
+        $columnSql = implode(',', array_map(function ($col) {
+            return '`' . $col . '`';
+        }, $columns));
+        $valuePlaceholders = implode(',', array_fill(0, count($columns), '?'));
+        $insertSql = 'INSERT INTO payments (' . $columnSql . ') VALUES (' . $valuePlaceholders . ')';
+        $insertStmt = $this->model->db->prepare($insertSql);
+
+        try {
+            $this->model->db->beginTransaction();
+            foreach ($bills as $bill) {
+                $vendorId = $vendorOverride > 0 ? $vendorOverride : (int) ($bill['consignee_id'] ?? 0);
+                if ($vendorId <= 0) {
+                    throw new RuntimeException('Vendor missing for bill #' . ($bill['id'] ?? '?'));
+                }
+                $amount = $amountOverride > 0 ? $amountOverride : (float) ($bill['net_payable'] ?? 0);
+                if ($amount <= 0) {
+                    throw new RuntimeException('Amount unavailable for bill #' . ($bill['id'] ?? '?'));
+                }
+                $payload = [
+                    $firmId,
+                    $companyId,
+                    $vendorId,
+                    (int) $bill['id'],
+                    $amount,
+                    $paymentDate,
+                    $paymentMode,
+                    $paymentType,
+                    $paymentRefNo !== '' ? $paymentRefNo : null,
+                    $remark !== '' ? $remark : null,
+                    $userId,
+                    $userId,
+                ];
+                $insertStmt->execute($payload);
+            }
+            $this->model->db->commit();
+        } catch (Throwable $e) {
+            if ($this->model->db->inTransaction()) {
+                $this->model->db->rollBack();
+            }
+            $message = $e instanceof RuntimeException ? $e->getMessage() : 'Unable to record payments.';
+            $this->redirectAfterBulkPayment('error', $message);
+        }
+
+        $this->redirectAfterBulkPayment('success', '', count($bills));
+    }
+
+    protected function redirectAfterBulkPayment(string $status, string $message = '', int $count = 0): void
+    {
+        $modelParam = $_POST['model'] ?? ($_GET['model'] ?? 'bills');
+        $actionParam = $_POST['redirect_action'] ?? ($_GET['redirect_action'] ?? 'dynamic');
+        $query = '?model=' . rawurlencode($modelParam) . '&action=' . rawurlencode($actionParam);
+        if ($status !== '') {
+            $query .= '&bulk_payment=' . rawurlencode($status);
+        }
+        if ($message !== '') {
+            $query .= '&bulk_payment_message=' . rawurlencode($message);
+        }
+        if ($count > 0) {
+            $query .= '&bulk_payment_count=' . $count;
+        }
+        header('Location: ' . $query);
+        exit;
+    }
+
+    // Basic table rendering with Steex orders-table styling
+    protected function renderTable($rows) {
+        $modelParam = $_GET['model'] ?? '';
+        $modelEsc = htmlspecialchars($modelParam, ENT_QUOTES);
+        $tableCaption = $this->schema['caption'] ?? ucfirst($modelParam);
+        $useModal = $this->shouldUseModalForms();
+        $columns = !empty($rows) ? array_keys($rows[0]) : array_keys($this->schema['fields']);
+        $columns = $this->filterListingColumns($columns);
+        $hasStatusField = $this->schemaHasField('status');
+        $cardId = 'staticCrudCard_' . md5($modelParam . $tableCaption);
+        $createAttrs = $useModal ? ' data-crud-modal="true"' : '';
+
+        $html = '<div class="row" id="' . $cardId . '_wrapper">';
+        $html .= '<div class="col-12">';
+        $html .= '<div class="card border-0 shadow-sm" id="' . $cardId . '">';
+        $html .= '<div class="card-header">';
+        $html .= '<div class="row align-items-center gy-2">';
+        $html .= '<div class="col-xl-4 col-lg-5">';
+        $html .= '<h5 class="card-title mb-0">' . htmlspecialchars($tableCaption) . '</h5>';
+        $html .= '</div>';
+        $html .= '<div class="col-xl-4 col-lg-4 col-md-6">';
+        $html .= '<div class="search-box">';
+        $html .= '<input type="text" class="form-control" placeholder="Search records..." data-crud-search>'; 
+        $html .= '<i class="ri-search-line search-icon"></i>';
+        $html .= '</div></div>';
+        $html .= '<div class="col-md-auto ms-md-auto">';
+        $html .= '<div class="d-flex flex-wrap align-items-center gap-2">';
+        $html .= '<a href="?model=' . $modelEsc . '&action=create" class="btn btn-primary"' . $createAttrs . '><i class="bi bi-plus-circle align-baseline me-1"></i>Create</a>';
+        $html .= '</div></div>';
+        $html .= '</div></div>';
+
+        $html .= '<div class="card-body">';
+        if (empty($rows)) {
+            $html .= '<div class="text-center py-5">';
+            $html .= '<div class="avatar-md mx-auto mb-3">';
+            $html .= '<div class="avatar-title bg-light text-primary rounded-circle fs-3xl"><i class="bi bi-search"></i></div>';
+            $html .= '</div>';
+            $html .= '<h5 class="mb-2">No records yet</h5>';
+            $html .= '<p class="text-muted mb-3">Use the Create button above to add your first entry.</p>';
+            $html .= '<a href="?model=' . $modelEsc . '&action=create" class="btn btn-primary"' . $createAttrs . '><i class="bi bi-plus-circle me-1"></i>Create</a>';
+            $html .= '</div>';
+        } else {
+            $relationMaps = $this->buildRelationMappings();
+
+            $html .= '<div class="table-responsive" data-crud-table-wrapper style="overflow-x:auto;overflow-y:visible">';
+            $html .= '<table class="table table-borderless table-centered align-middle table-nowrap mb-0">';
+            $html .= '<thead class="text-muted table-light"><tr>';
+            $html .= '<th style="width:46px">';
+            $html .= '<div class="form-check">';
+            $html .= '<input class="form-check-input" type="checkbox" data-crud-check-all>';
+            $html .= '<label class="form-check-label"></label>';
+            $html .= '</div></th>';
+            $html .= '<th class="text-center" style="width:60px"><i class="ph-dots-three-vertical"></i></th>';
+            foreach ($columns as $col) {
+                $caption = $this->schema['fields'][$col]['caption'] ?? $col;
+                $html .= '<th scope="col">' . htmlspecialchars($caption) . '</th>';
+            }
+            $html .= '</tr></thead><tbody>';
+
+            foreach ($rows as $row) {
+                $rowValues = [];
+                $cellsHtml = '';
+                foreach ($columns as $col) {
+                    $val = $row[$col] ?? '';
+                    if (isset($relationMaps[$col])) {
+                        $relationMeta = $relationMaps[$col];
+                        $val = $this->formatRelationValue($relationMeta['type'], $val, $relationMeta['options']);
+                    }
+                    $displayValue = is_scalar($val) ? (string)$val : json_encode($val);
+                    $rowValues[] = $displayValue;
+
+                    if ($col === 'status') {
+                        $isActive = (int) ($row['status'] ?? 0) === 1;
+                        $badgeClass = $isActive ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary';
+                        $badgeText = $isActive ? 'Active' : 'Inactive';
+                        $val = '<span class="badge ' . $badgeClass . '">' . $badgeText . '</span>';
+                    } else {
+                        $val = htmlspecialchars((string) $displayValue);
+                    }
+                    $cellsHtml .= '<td>' . $val . '</td>';
+                }
+                $searchTokens = strtolower(trim(preg_replace('/\s+/', ' ', implode(' ', $rowValues))));
+                $searchAttr = htmlspecialchars($searchTokens, ENT_QUOTES);
+                $rowId = htmlspecialchars((string) ($row['id'] ?? ''), ENT_QUOTES);
+                $html .= '<tr data-search="' . $searchAttr . '">';
+                $html .= '<td><div class="form-check"><input class="form-check-input" type="checkbox" data-crud-check name="chk_child"><label class="form-check-label"></label></div></td>';
+                $html .= '<td class="text-end">';
+                $dropdown = '<div class="dropdown dropend">';
+                $dropdown .= '<button class="btn btn-ghost-secondary btn-icon btn-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Actions"><i class="ph-dots-three-vertical"></i></button>';
+                $dropdown .= '<div class="dropdown-menu dropdown-menu-end">';
+                if ($hasStatusField) {
+                    $isActive = (int) ($row['status'] ?? 0) === 1;
+                    $toggleValue = $isActive ? 0 : 1;
+                    $toggleLabel = $isActive ? 'Disable' : 'Enable';
+                    $toggleIcon = $isActive ? 'ph-power' : 'ph-check-circle';
+                    $dropdown .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=toggleStatus&id=' . $rowId . '&value=' . $toggleValue . '"><i class="' . $toggleIcon . ' me-2"></i>' . $toggleLabel . '</a>';
+                }
+                $modalAttr = $useModal ? ' data-crud-modal="true"' : '';
+                $dropdown .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=show&id=' . $rowId . '"><i class="ph-eye me-2"></i>View</a>';
+                $dropdown .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=edit&id=' . $rowId . '"' . $modalAttr . '><i class="ph-pencil me-2"></i>Edit</a>';
+                $dropdown .= '<a class="dropdown-item text-danger" href="?model=' . $modelEsc . '&action=delete&id=' . $rowId . '" onclick="return confirm(\'Delete this record?\');"><i class="ph-trash me-2"></i>Delete</a>';
+                $dropdown .= '</div></div>';
+                $html .= $dropdown;
+                $html .= '</td>';
+                $html .= $cellsHtml;
+                $html .= '</tr>';
+            }
+
+            $html .= '</tbody></table>';
+            $html .= '</div>';
+            $html .= '<div class="table-noresult text-center py-4" style="display:none">';
+            $html .= '<i class="ph-magnifying-glass fs-1 text-primary"></i>';
+            $html .= '<h5 class="mt-2">Sorry! No Result Found</h5>';
+            $html .= '<p class="text-muted mb-0">We could not find any matching records for your search.</p>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        $html .= '</div>';
+        $html .= '</div>';
+        $html .= '</div>';
+
+        if ($useModal) {
+            $html .= $this->buildCrudModal();
+        }
+
+        if (!empty($rows)) {
+            $html .= '<script>(function(){var card=document.getElementById("' . $cardId . '");if(!card||card.dataset.enhanced){return;}card.dataset.enhanced="1";var searchInput=card.querySelector("[data-crud-search]");var rows=card.querySelectorAll("tbody tr[data-search]");var tableWrap=card.querySelector("[data-crud-table-wrapper]");var emptyState=card.querySelector(".table-noresult");function applyFilter(){if(!rows.length){return;}var term=searchInput?searchInput.value.trim().toLowerCase():"";var visible=0;rows.forEach(function(row){var hay=row.getAttribute("data-search")||"";var match=term===""||hay.indexOf(term)!==-1;row.classList.toggle("d-none",!match);if(match){visible++;}});if(tableWrap){tableWrap.style.display=visible?"":"none";}if(emptyState){emptyState.style.display=visible?"none":"";}}if(searchInput){searchInput.addEventListener("input",applyFilter);}applyFilter();var checkAll=card.querySelector("[data-crud-check-all]");if(checkAll){var childChecks=card.querySelectorAll("[data-crud-check]");checkAll.addEventListener("change",function(){childChecks.forEach(function(cb){cb.checked=checkAll.checked;});});childChecks.forEach(function(cb){cb.addEventListener("change",function(){if(!cb.checked){checkAll.checked=false;}});});}})();</script>';
+        }
+
+        return $html;
+    }
+
+    // Advanced table rendering: pagination, search, row count selection
+    public function renderDynamicTable($rows, $page = 1, $perPage = 10, $search = '') {
+        $modelParam = $_GET['model'] ?? '';
+        $actionParam = $_GET['action'] ?? 'index';
+        $modelEsc = htmlspecialchars($modelParam, ENT_QUOTES);
+        $tableCaption = $this->schema['caption'] ?? ucfirst($modelParam);
+        $columns = !empty($rows) ? array_keys($rows[0]) : array_keys($this->schema['fields']);
+        $columns = $this->filterListingColumns($columns);
+        $hasStatusField = $this->schemaHasField('status');
+        $isBillsModule = ($this->table === 'bills');
+        $showReimbursementFilter = $isBillsModule && $this->schemaHasField('is_reimbursement');
+        $reimbursementFilter = $showReimbursementFilter ? ($_GET['reimbursement'] ?? '') : '';
+        $bulkPaymentState = $isBillsModule ? ($_GET['bulk_payment'] ?? '') : '';
+        $bulkPaymentMessage = $isBillsModule ? ($_GET['bulk_payment_message'] ?? '') : '';
+        $bulkPaymentCount = $isBillsModule ? (int) ($_GET['bulk_payment_count'] ?? 0) : 0;
+
+        if (isset($_GET['columns'])) {
+            if (is_array($_GET['columns'])) {
+                $visibleCols = array_values(array_intersect($columns, $_GET['columns']));
+            } else {
+                $visibleCols = explode(',', $_GET['columns']);
+            }
+        } else {
+            $visibleCols = $columns;
+        }
+        if (empty($visibleCols)) {
+            $visibleCols = $columns;
+        }
+
+        if (isset($_GET['export_columns'])) {
+            if (is_array($_GET['export_columns'])) {
+                $exportCols = array_values(array_intersect($columns, $_GET['export_columns']));
+            } else {
+                $exportCols = explode(',', $_GET['export_columns']);
+            }
+        } else {
+            $exportCols = $columns;
+        }
+
+        if ($search !== '') {
+            $rows = array_filter($rows, function ($row) use ($search) {
+                foreach ($row as $val) {
+                    if (stripos((string) $val, $search) !== false) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+        }
+
+        if ($showReimbursementFilter && in_array($reimbursementFilter, ['0', '1'], true)) {
+            $rows = array_values(array_filter($rows, function ($row) use ($reimbursementFilter) {
+                return (string) ($row['is_reimbursement'] ?? '0') === $reimbursementFilter;
+            }));
+        }
+
+        $totalRows = count($rows);
+        $totalPages = max(1, (int) ceil($totalRows / $perPage));
+        $page = max(1, min($page, $totalPages));
+        $offset = ($page - 1) * $perPage;
+        $rows = array_slice($rows, $offset, $perPage);
+        $currentCount = count($rows);
+
+        $relationMaps = $this->buildRelationMappings();
+
+        $columnsQueryString = !empty($visibleCols) ? '&columns=' . rawurlencode(implode(',', $visibleCols)) : '';
+        $actionQueryString = $actionParam !== '' ? '&action=' . rawurlencode($actionParam) : '';
+        $searchQueryString = '&search=' . urlencode($search);
+        $baseLink = '?model=' . rawurlencode($modelParam) . $actionQueryString . '&perPage=' . $perPage . $searchQueryString . $columnsQueryString;
+        $resetLink = '?model=' . rawurlencode($modelParam) . $actionQueryString;
+
+        $html = '<div class="row" id="dynamicCrudList">';
+        $html .= '<div class="col-12">';
+
+        $html .= '<div class="card border-0 shadow-sm mb-4">';
+        $html .= '<div class="card-body">';
+        $html .= '<form method="get" class="row g-3 align-items-center" id="dynamicTableForm">';
+        $html .= '<input type="hidden" name="model" value="' . $modelEsc . '">';
+        $html .= '<input type="hidden" name="action" value="' . htmlspecialchars($actionParam, ENT_QUOTES) . '">';
+        $html .= '<input type="hidden" name="page" value="1">';
+
+        $html .= '<div class="col-xxl-4 col-lg-5">';
+        $html .= '<div class="search-box">';
+        $html .= '<input type="text" class="form-control search" name="search" placeholder="Search records..." value="' . htmlspecialchars($search, ENT_QUOTES) . '">';
+        $html .= '<i class="ri-search-line search-icon"></i>';
+        $html .= '</div>';
+        $html .= '</div>';
+
+        $html .= '<div class="col-xxl-2 col-md-4">';
+        $html .= '<select name="perPage" class="form-select" id="perPageSelect">';
+        foreach ([10, 25, 50, 100] as $opt) {
+            $selected = ($perPage == $opt) ? 'selected' : '';
+            $html .= '<option value="' . $opt . '" ' . $selected . '>' . $opt . ' rows</option>';
+        }
+        $html .= '</select>';
+        $html .= '</div>';
+
+        if ($showReimbursementFilter) {
+            $html .= '<div class="col-xxl-2 col-md-4">';
+            $html .= '<select name="reimbursement" class="form-select" id="reimbursementFilter">';
+            $options = [
+                '' => 'All bills',
+                '1' => 'Reimbursements only',
+                '0' => 'Exclude reimbursements',
+            ];
+            foreach ($options as $value => $label) {
+                $selected = ($reimbursementFilter === (string) $value) ? 'selected' : '';
+                $html .= '<option value="' . htmlspecialchars((string) $value, ENT_QUOTES) . '" ' . $selected . '>' . htmlspecialchars($label) . '</option>';
+            }
+            $html .= '</select>';
+            $html .= '</div>';
+        }
+
+        $html .= '<div class="col-xxl-3 col-md-4">';
+        $html .= '<div class="dropdown w-100">';
+        $html .= '<button class="btn btn-light w-100 dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside">Select Columns (' . count($visibleCols) . ')</button>';
+        $html .= '<div class="dropdown-menu dropdown-menu-md p-3" style="max-height:260px;overflow:auto;">';
+        foreach ($columns as $col) {
+            $checked = in_array($col, $visibleCols) ? 'checked' : '';
+            $caption = $this->schema['fields'][$col]['caption'] ?? $col;
+            $colId = preg_replace('/[^a-z0-9_-]/i', '-', $col);
+            $html .= '<div class="form-check mb-2">';
+            $html .= '<input class="form-check-input column-toggle" type="checkbox" name="columns[]" value="' . htmlspecialchars($col, ENT_QUOTES) . '" id="column-toggle-' . $colId . '" ' . $checked . '>';
+            $html .= '<label class="form-check-label" for="column-toggle-' . $colId . '">' . htmlspecialchars($caption) . '</label>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        $html .= '</div>';
+        $html .= '</div>';
+
+        $html .= '<div class="col-xxl-3 col-md-4 d-flex gap-2">';
+        $html .= '<button type="submit" class="btn btn-primary flex-fill"><i class="bi bi-funnel align-baseline me-1"></i>Apply Filters</button>';
+        $html .= '<a href="' . htmlspecialchars($resetLink, ENT_QUOTES) . '" class="btn btn-ghost-secondary flex-fill">Reset</a>';
+        $html .= '</div>';
+
+        $html .= '</form>';
+        $html .= '</div>';
+        $html .= '</div>';
+
+        $html .= '<div class="card border-0 shadow-sm">';
+        $html .= '<div class="card-header d-flex align-items-center flex-wrap gap-2">';
+        $html .= '<div class="flex-grow-1">';
+        $html .= '<h5 class="card-title mb-0">' . htmlspecialchars($tableCaption) . ' <span class="badge bg-dark-subtle text-dark ms-1">' . $totalRows . '</span></h5>';
+        $html .= '</div>';
+        $html .= '<div class="flex-shrink-0 d-flex flex-wrap align-items-center gap-2">';
+        $html .= '<form method="get" action="export.php" class="d-flex align-items-center gap-2" id="exportForm">';
+        $html .= '<input type="hidden" name="model" value="' . $modelEsc . '">';
+        $html .= '<div class="btn-group">';
+        $html .= '<button type="submit" class="btn btn-subtle-success">Export</button>';
+        $html .= '<button type="button" class="btn btn-subtle-success dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false"><span class="visually-hidden">Toggle export columns</span></button>';
+        $html .= '<div class="dropdown-menu dropdown-menu-end p-3" style="min-width:220px;max-height:260px;overflow:auto;">';
+        foreach ($columns as $col) {
+            $checked = in_array($col, $exportCols) ? 'checked' : '';
+            $caption = $this->schema['fields'][$col]['caption'] ?? $col;
+            $colId = preg_replace('/[^a-z0-9_-]/i', '-', $col);
+            $html .= '<div class="form-check mb-2">';
+            $html .= '<input class="form-check-input export-column-toggle" type="checkbox" name="export_columns[]" value="' . htmlspecialchars($col, ENT_QUOTES) . '" id="export-column-' . $colId . '" ' . $checked . '>';
+            $html .= '<label class="form-check-label" for="export-column-' . $colId . '">' . htmlspecialchars($caption) . '</label>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        $html .= '</div>';
+        $html .= '</form>';
+        if ($isBillsModule) {
+            $html .= '<button type="button" class="btn btn-warning" id="bulkPaymentTrigger" data-bs-toggle="modal" data-bs-target="#bulkPaymentModal" disabled><i class="bi bi-cash-coin align-baseline me-1"></i>Record Payment</button>';
+        }
+        $html .= '<a href="?model=' . $modelEsc . '&action=create" class="btn btn-primary"><i class="bi bi-plus-circle align-baseline me-1"></i>Create</a>';
+        $html .= '</div>';
+        $html .= '</div>';
+
+        $html .= '<div class="card-body">';
+        if ($isBillsModule && $bulkPaymentState !== '') {
+            $alertType = $bulkPaymentState === 'success' ? 'success' : 'danger';
+            if ($bulkPaymentState === 'success' && $bulkPaymentMessage === '' && $bulkPaymentCount > 0) {
+                $bulkPaymentMessage = $bulkPaymentCount . ' payment' . ($bulkPaymentCount === 1 ? '' : 's') . ' recorded successfully.';
+            }
+            $alertCopy = $bulkPaymentMessage !== '' ? htmlspecialchars($bulkPaymentMessage) : ($bulkPaymentState === 'success' ? 'Payments recorded successfully.' : 'Unable to record payments.');
+            $html .= '<div class="alert alert-' . $alertType . ' alert-dismissible fade show" role="alert">' . $alertCopy;
+            $html .= '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>';
+            $html .= '</div>';
+        }
+        if ($totalRows === 0) {
+            $html .= '<div class="text-center py-5">';
+            $html .= '<div class="avatar-md mx-auto mb-3">';
+            $html .= '<div class="avatar-title bg-light text-primary rounded-circle fs-3xl">';
+            $html .= '<i class="bi bi-search"></i>';
+            $html .= '</div></div>';
+            $html .= '<h5 class="mb-2">No records found</h5>';
+            $html .= '<p class="text-muted mb-0">' . ($search !== '' ? 'Try adjusting your search criteria.' : 'Start by creating your first record.') . '</p>';
+            $html .= '</div>';
+        } else {
+            $html .= '<div class="table-responsive" style="overflow-x:auto;overflow-y:visible">';
+            $html .= '<table class="table table-centered align-middle table-nowrap mb-0">';
+            $html .= '<thead class="table-active"><tr>';
+            $html .= '<th style="width:46px">';
+            $html .= '<div class="form-check">';
+            $html .= '<input class="form-check-input" type="checkbox" data-crud-check-all>';
+            $html .= '<label class="form-check-label"></label>';
+            $html .= '</div></th>';
+            $html .= '<th class="text-center" style="width:60px"><i class="ph-dots-three-vertical"></i></th>';
+            foreach ($columns as $col) {
+                if (!in_array($col, $visibleCols)) {
+                    continue;
+                }
+                $caption = $this->schema['fields'][$col]['caption'] ?? $col;
+                $html .= '<th>' . htmlspecialchars($caption) . '</th>';
+            }
+            $html .= '</tr></thead><tbody>';
+            foreach ($rows as $row) {
+                $html .= '<tr>';
+                $rowId = htmlspecialchars((string) $row['id'], ENT_QUOTES);
+                $checkboxAttrs = ' value="' . $rowId . '"';
+                if ($isBillsModule) {
+                    $amount = isset($row['net_payable']) ? (float) $row['net_payable'] : 0;
+                    $checkboxAttrs .= ' data-bill-amount="' . htmlspecialchars(number_format($amount, 2, '.', ''), ENT_QUOTES) . '"';
+                }
+                $html .= '<td><div class="form-check"><input class="form-check-input" type="checkbox" data-crud-check' . $checkboxAttrs . '><label class="form-check-label"></label></div></td>';
+                $html .= '<td class="text-end">';
+                $html .= '<div class="dropdown dropend">';
+                $html .= '<button class="btn btn-ghost-secondary btn-icon btn-sm" type="button" data-bs-toggle="dropdown" aria-label="Actions"><i class="ph-dots-three-vertical"></i></button>';
+                $html .= '<div class="dropdown-menu dropdown-menu-end">';
+                if ($hasStatusField) {
+                    $isActive = (int) ($row['status'] ?? 0) === 1;
+                    $toggleValue = $isActive ? 0 : 1;
+                    $toggleLabel = $isActive ? 'Disable' : 'Enable';
+                    $toggleIcon = $isActive ? 'ph-power' : 'ph-check-circle';
+                    $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=toggleStatus&id=' . $rowId . '&value=' . $toggleValue . '"><i class="' . $toggleIcon . ' me-2"></i>' . $toggleLabel . '</a>';
+                }
+                $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=show&id=' . $rowId . '"><i class="ph-eye me-2"></i>View</a>';
+                $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=edit&id=' . $rowId . '"><i class="ph-pencil me-2"></i>Edit</a>';
+                $html .= '<a class="dropdown-item text-danger" href="?model=' . $modelEsc . '&action=delete&id=' . $rowId . '" onclick="return confirm(\'Delete this record?\');"><i class="ph-trash me-2"></i>Delete</a>';
+                $html .= '</div></div>';
+                $html .= '</td>';
+                foreach ($columns as $col) {
+                    if (!in_array($col, $visibleCols)) {
+                        continue;
+                    }
+                    $val = $row[$col] ?? '';
+                    if (isset($relationMaps[$col])) {
+                        $relationMeta = $relationMaps[$col];
+                        $val = $this->formatRelationValue($relationMeta['type'], $val, $relationMeta['options']);
+                    }
+                    $html .= '<td>' . htmlspecialchars((string)$val) . '</td>';
+                }
+                $html .= '</tr>';
+            }
+            $html .= '</tbody></table>';
+            $html .= '</div>';
+
+            $html .= '<div class="row mt-4 align-items-center" id="pagination-element">';
+            $html .= '<div class="col-sm">';
+            $html .= '<div class="text-muted text-center text-sm-start">Showing <span class="fw-semibold">' . $currentCount . '</span> of <span class="fw-semibold">' . $totalRows . '</span> results</div>';
+            $html .= '</div>';
+            $html .= '<div class="col-sm-auto mt-3 mt-sm-0">';
+            $html .= '<div class="pagination-wrap hstack gap-2 justify-content-center">';
+            $prevDisabled = ($page <= 1) ? ' disabled' : '';
+            $prevLink = $page <= 1 ? 'javascript:void(0);' : htmlspecialchars($baseLink . '&page=' . ($page - 1), ENT_QUOTES);
+            $html .= '<a class="page-item pagination-prev' . $prevDisabled . '" href="' . $prevLink . '"><i class="mdi mdi-chevron-left align-middle"></i></a>';
+            $html .= '<ul class="pagination mb-0">';
+            for ($i = 1; $i <= $totalPages; $i++) {
+                $active = ($i == $page) ? ' active' : '';
+                $html .= '<li class="page-item' . $active . '"><a class="page-link" href="' . htmlspecialchars($baseLink . '&page=' . $i, ENT_QUOTES) . '">' . $i . '</a></li>';
+            }
+            $html .= '</ul>';
+            $nextDisabled = ($page >= $totalPages) ? ' disabled' : '';
+            $nextLink = $page >= $totalPages ? 'javascript:void(0);' : htmlspecialchars($baseLink . '&page=' . ($page + 1), ENT_QUOTES);
+            $html .= '<a class="page-item pagination-next' . $nextDisabled . '" href="' . $nextLink . '"><i class="mdi mdi-chevron-right align-middle"></i></a>';
+            $html .= '</div>';
+            $html .= '</div>';
+            $html .= '</div>';
+            $html .= '</div>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        $html .= '</div>';
+
+        $html .= '<script>(function(){var form=document.getElementById("dynamicTableForm");if(form){var perPage=document.getElementById("perPageSelect");if(perPage){perPage.addEventListener("change",function(){form.submit();});}form.querySelectorAll(".column-toggle").forEach(function(cb){cb.addEventListener("change",function(){form.submit();});});}
+    var list=document.getElementById("dynamicCrudList");if(list&& !list.dataset.selectReady){list.dataset.selectReady="1";var master=list.querySelector("[data-crud-check-all]");var children=list.querySelectorAll("[data-crud-check]");if(master){master.addEventListener("change",function(){children.forEach(function(cb){cb.checked=master.checked;try{cb.dispatchEvent(new Event("change",{bubbles:true}));}catch(e){var evt=document.createEvent("Event");evt.initEvent("change",true,true);cb.dispatchEvent(evt);}});});}
+    children.forEach(function(cb){cb.addEventListener("change",function(){if(!cb.checked&&master){master.checked=false;}});});}}
+    )();</script>';
+
+        if ($isBillsModule) {
+            $html .= $this->buildBulkPaymentModal($modelParam);
+            $html .= $this->buildBulkPaymentScript();
+        }
+
+        return $html;
+    }
+
+    protected function filterListingColumns(array $columns): array {
+        $defaultHidden = ['is_deleted'];
+        $fields = $this->schema['fields'] ?? [];
+
+        return array_values(array_filter($columns, function ($column) use ($defaultHidden, $fields) {
+            $props = $fields[$column] ?? null;
+            if (is_array($props) && array_key_exists('list', $props)) {
+                return $props['list'] !== false;
+            }
+            return !in_array($column, $defaultHidden, true);
+        }));
+    }
+
+    protected function buildRelationMappings(): array
+    {
+        $mappings = [];
+        foreach ($this->schema['fields'] as $field => $props) {
+            if (empty($props['relation']) || empty($props['model'])) {
+                continue;
+            }
+            $relationType = strtolower($props['relation']);
+            if (!in_array($relationType, ['belongsto', 'hasmany'], true)) {
+                continue;
+            }
+            $options = $this->loadRelationOptions($props['model']);
+            $mappings[$field] = [
+                'type' => $relationType,
+                'options' => $options,
+            ];
+        }
+        return $mappings;
+    }
+
+    protected function loadRelationOptions(string $table): array
+    {
+        static $cache = [];
+        $tableKey = strtolower($table);
+        if (isset($cache[$tableKey])) {
+            return $cache[$tableKey];
+        }
+
+        require_once __DIR__ . '/Database.php';
+        $pdo = Database::getInstance()->getConnection();
+        $labelColumn = $this->resolveRelationLabelColumn($table);
+
+        $conditions = [];
+        if ($this->relationHasColumn($table, 'is_deleted')) {
+            $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        if ($this->relationHasColumn($table, 'status')) {
+            $conditions[] = '(status = 1 OR status IS NULL)';
+        }
+
+        $sql = 'SELECT id, `' . $labelColumn . '` AS label FROM `' . $table . '`';
+        if (!empty($conditions)) {
+            $sql .= ' WHERE ' . implode(' AND ', $conditions);
+        }
+        $sql .= ' ORDER BY `' . $labelColumn . '`';
+        $stmt = $pdo->query($sql);
+        $options = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $options[$row['id']] = $row['label'];
+        }
+
+        return $cache[$tableKey] = $options;
+    }
+
+    protected function relationHasColumn(string $table, string $column): bool
+    {
+        static $cache = [];
+        $key = strtolower($table) . ':' . strtolower($column);
+        if (isset($cache[$key])) {
+            return $cache[$key];
+        }
+
+        require_once __DIR__ . '/Database.php';
+        $pdo = Database::getInstance()->getConnection();
+        $stmt = $pdo->prepare('SHOW COLUMNS FROM `' . $table . '` LIKE :column');
+        $stmt->execute(['column' => $column]);
+        return $cache[$key] = (bool) $stmt->fetch();
+    }
+
+    protected function formatRelationValue(string $type, $rawValue, array $options): string
+    {
+        if ($type === 'hasmany') {
+            $values = is_array($rawValue) ? $rawValue : explode(',', (string) $rawValue);
+            $values = array_values(array_filter(array_map('trim', $values), 'strlen'));
+            if (empty($values)) {
+                return '';
+            }
+            $labels = array_map(function ($value) use ($options) {
+                return $options[$value] ?? $value;
+            }, $values);
+            return implode(', ', $labels);
+        }
+
+        $key = is_array($rawValue) ? reset($rawValue) : $rawValue;
+        return (string) ($options[$key] ?? $key);
+    }
+
+    protected function schemaHasField($field) {
+        return isset($this->schema['fields'][$field]);
+    }
+
+    protected function shouldUseModalForms() {
+        return ($this->schema['list'] ?? '') !== 'dynamic';
+    }
+
+    protected function isModalRequest() {
+        if (!empty($_GET['modal']) && $_GET['modal'] === '1') {
+            return true;
+        }
+        return isset($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+    }
+
+    protected function expectsJsonResponse(): bool
+    {
+        $accept = strtolower($_SERVER['HTTP_ACCEPT'] ?? '');
+        if (strpos($accept, 'application/json') !== false) {
+            return true;
+        }
+        return isset($_SERVER['HTTP_X_REQUESTED_WITH'])
+            && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest';
+    }
+
+    protected function currentUserId() {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        return $_SESSION['user']['id'] ?? null;
+    }
+
+    protected function redirectToIndex() {
+        $modelParam = $_GET['model'] ?? '';
+        header('Location: ?model=' . urlencode($modelParam) . '&action=index');
+        exit;
+    }
+
+    protected function redirectBackOrIndex() {
+        $fallback = '?model=' . urlencode($_GET['model'] ?? '') . '&action=index';
+        $target = $_SERVER['HTTP_REFERER'] ?? $fallback;
+        header('Location: ' . $target);
+        exit;
+    }
+
+    protected function redirectToEdit(int $id): void {
+        $modelParam = $_GET['model'] ?? '';
+        header('Location: ?model=' . urlencode($modelParam) . '&action=edit&id=' . urlencode((string) $id));
+        exit;
+    }
+
+    protected function flashApprovalFeedback(string $type, string $message): void {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        $_SESSION['approval_feedback'] = [
+            'type' => $type,
+            'message' => $message,
+        ];
+    }
+
+    protected function handleApprovalInlineAction(int $rowId, array $requestData): bool {
+        if ($rowId <= 0 || !ApprovalEngine::isEnabled($this->schema)) {
+            return false;
+        }
+        $action = strtolower(trim((string) ($requestData['approval_action'] ?? '')));
+        if ($action === '') {
+            return false;
+        }
+        $payload = [
+            'action' => $action,
+            'line_id' => (int) ($requestData['approval_line_id'] ?? 0),
+            'reason' => $requestData['approval_reason'] ?? '',
+        ];
+        $record = $this->fetchRecordById($rowId);
+        if (!$record) {
+            $this->flashApprovalFeedback('danger', 'Unable to load this record for approvals.');
+            $this->redirectToEdit($rowId);
+            return true;
+        }
+        $result = ApprovalEngine::processAction($this->model->db, $this->schema, $record, $payload, $this->currentUserId());
+        $type = !empty($result['success']) ? 'success' : 'danger';
+        $message = $result['message'] ?? ($result['success'] ? 'Approval updated.' : 'Unable to update approval.');
+        $this->flashApprovalFeedback($type, $message);
+        $this->redirectToEdit($rowId);
+        return true;
+    }
+
+    protected function fetchRecordById(int $id): ?array {
+        if ($id <= 0) {
+            return null;
+        }
+        $stmt = $this->model->db->prepare('SELECT * FROM ' . $this->table . ' WHERE id = ?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    protected function syncAccountsIntegration(int $rowId): void {
+        if (
+            $rowId <= 0
+            || empty($this->schema['accounts_integration'])
+            || empty($this->schema['accounts_integration_fields'])
+        ) {
+            return;
+        }
+        $record = $this->fetchRecordById($rowId);
+        if (!$record) {
+            return;
+        }
+        $accountId = AccountIntegration::sync($this->schema, $record, $this->model->db);
+        if ($accountId && $this->schemaHasField('account_id')) {
+            if ((int)($record['account_id'] ?? 0) !== $accountId) {
+                $stmt = $this->model->db->prepare('UPDATE ' . $this->table . ' SET account_id = ? WHERE id = ?');
+                $stmt->execute([$accountId, $rowId]);
+            }
+        }
+    }
+
+    protected function deactivateAccountsIntegration(int $rowId): void {
+        if (
+            $rowId <= 0
+            || empty($this->schema['accounts_integration'])
+            || empty($this->schema['accounts_integration_fields'])
+        ) {
+            return;
+        }
+        AccountIntegration::deactivate($this->schema, $rowId, $this->model->db);
+    }
+
+    protected function syncVoucherIntegration(int $rowId, ?int $userId = null): void {
+        if ($rowId <= 0 || empty($this->schema['accounts_integration_voucher'])) {
+            return;
+        }
+        $record = $this->fetchRecordById($rowId);
+        if (!$record) {
+            return;
+        }
+        AccountVoucherIntegration::sync($this->schema, $record, $this->model->db, $userId);
+    }
+
+    protected function deactivateVoucherIntegration(int $rowId): void {
+        if ($rowId <= 0 || empty($this->schema['accounts_integration_voucher'])) {
+            return;
+        }
+        AccountVoucherIntegration::deactivate($this->schema, $rowId, $this->model->db);
+    }
+
+    protected function syncHasManyRelations(int $parentId, array $requestData): void
+    {
+        if ($parentId <= 0 || empty($this->schema['has_many']) || !is_array($this->schema['has_many'])) {
+            return;
+        }
+        foreach ($this->schema['has_many'] as $key => $config) {
+            $rows = $requestData[$key] ?? [];
+            $rows = is_array($rows) ? array_values($rows) : [];
+            $deletedKey = $key . '_deleted';
+            $deletedIds = isset($requestData[$deletedKey]) ? (array) $requestData[$deletedKey] : [];
+            $this->persistHasManyRows((string) $key, $config, $parentId, $rows, $deletedIds);
+        }
+    }
+
+    protected function deleteHasManyRelations(int $parentId): void
+    {
+        if ($parentId <= 0 || empty($this->schema['has_many']) || !is_array($this->schema['has_many'])) {
+            return;
+        }
+        foreach ($this->schema['has_many'] as $key => $config) {
+            $childSchema = $this->loadSchemaByModel($config['model'] ?? $key);
+            if (empty($childSchema['table'])) {
+                continue;
+            }
+            $foreignKey = $config['foreign_key'] ?? (($this->schema['table'] ?? 'parent') . '_id');
+            $userId = $this->currentUserId();
+            if (isset($childSchema['fields']['is_deleted'])) {
+                $set = ['is_deleted = 1'];
+                $values = [];
+                if (isset($childSchema['fields']['status'])) {
+                    $set[] = 'status = 0';
+                }
+                if (isset($childSchema['fields']['updated'])) {
+                    $set[] = 'updated = ?';
+                    $values[] = date('Y-m-d H:i:s');
+                }
+                if (isset($childSchema['fields']['updatedby'])) {
+                    $set[] = 'updatedby = ?';
+                    $values[] = $userId;
+                }
+                $values[] = $parentId;
+                $sql = 'UPDATE ' . $childSchema['table'] . ' SET ' . implode(', ', $set) . ' WHERE `' . $foreignKey . '` = ?';
+            } else {
+                $sql = 'DELETE FROM ' . $childSchema['table'] . ' WHERE `' . $foreignKey . '` = ?';
+                $values = [$parentId];
+            }
+            $stmt = $this->model->db->prepare($sql);
+            $stmt->execute($values);
+        }
+    }
+
+    protected function persistHasManyRows(string $key, array $config, int $parentId, array $rows, array $deletedIds): void
+    {
+        $childModel = $config['model'] ?? $key;
+        $childSchema = $this->loadSchemaByModel($childModel);
+        if (empty($childSchema['table']) || empty($childSchema['fields'])) {
+            return;
+        }
+        $foreignKey = $config['foreign_key'] ?? (($this->schema['table'] ?? 'parent') . '_id');
+        $fieldList = $this->resolveHasManyFieldList($childSchema, $config, $foreignKey);
+        if (!empty($deletedIds)) {
+            $this->deleteChildRows($childSchema, $deletedIds);
+        }
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $rowId = isset($row['id']) ? (int) $row['id'] : 0;
+            if ($rowId <= 0 && $this->isChildRowEmpty($row, $fieldList)) {
+                continue;
+            }
+            if ($rowId > 0) {
+                $payload = $this->buildChildUpdatePayload($childSchema, $row, $foreignKey);
+                if (empty($payload)) {
+                    continue;
+                }
+                $set = [];
+                $values = [];
+                foreach ($payload as $column => $value) {
+                    $set[] = '`' . $column . '` = ?';
+                    $values[] = $value;
+                }
+                if (isset($childSchema['fields']['is_deleted']) && !array_key_exists('is_deleted', $payload)) {
+                    $set[] = '`is_deleted` = 0';
+                    $values[] = 0;
+                }
+                $values[] = $rowId;
+                $sql = 'UPDATE ' . $childSchema['table'] . ' SET ' . implode(', ', $set) . ' WHERE id = ?';
+                $stmt = $this->model->db->prepare($sql);
+                $stmt->execute($values);
+            } else {
+                $payload = $this->buildChildInsertPayload($childSchema, $row, $foreignKey, $parentId);
+                if (empty($payload)) {
+                    continue;
+                }
+                $columns = array_keys($payload);
+                $placeholders = implode(',', array_fill(0, count($columns), '?'));
+                $columnSql = implode(',', array_map(function ($col) {
+                    return '`' . $col . '`';
+                }, $columns));
+                $sql = 'INSERT INTO ' . $childSchema['table'] . ' (' . $columnSql . ') VALUES (' . $placeholders . ')';
+                $stmt = $this->model->db->prepare($sql);
+                $stmt->execute(array_values($payload));
+            }
+        }
+    }
+
+    protected function resolveHasManyFieldList(array $childSchema, array $config, string $foreignKey): array
+    {
+        $fields = [];
+        if (!empty($config['fields']) && is_array($config['fields'])) {
+            $fields = $config['fields'];
+        } elseif (!empty($childSchema['fields'])) {
+            $fields = array_keys($childSchema['fields']);
+        }
+        $alwaysSkip = ['id', $foreignKey, 'created', 'updated', 'createdby', 'updatedby', 'is_deleted'];
+        return array_values(array_filter($fields, function ($field) use ($childSchema, $alwaysSkip) {
+            if (!isset($childSchema['fields'][$field])) {
+                return false;
+            }
+            return !in_array($field, $alwaysSkip, true);
+        }));
+    }
+
+    protected function isChildRowEmpty(array $row, array $fieldList): bool
+    {
+        if (empty($fieldList)) {
+            return true;
+        }
+        foreach ($fieldList as $field) {
+            if (!array_key_exists($field, $row)) {
+                continue;
+            }
+            $value = $row[$field];
+            if (is_array($value)) {
+                $flattened = implode('', array_filter(array_map('trim', $value), 'strlen'));
+                if ($flattened !== '') {
+                    return false;
+                }
+            } else {
+                if ($value !== '' && $value !== null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    protected function buildChildInsertPayload(array $childSchema, array $row, string $foreignKey, int $parentId): array
+    {
+        $payload = [];
+        $skip = ['id', $foreignKey, 'created', 'updated', 'createdby', 'updatedby', 'is_deleted'];
+        foreach ($childSchema['fields'] as $field => $props) {
+            if (in_array($field, $skip, true)) {
+                continue;
+            }
+            if (!array_key_exists($field, $row)) {
+                continue;
+            }
+            $value = $row[$field];
+            if ($value === '' || $value === null || (is_array($value) && count(array_filter($value, 'strlen')) === 0)) {
+                continue;
+            }
+            $payload[$field] = $this->normalizePostedValue($field, $value);
+        }
+        $payload[$foreignKey] = $parentId;
+        if (isset($childSchema['fields']['status']) && !array_key_exists('status', $payload)) {
+            $payload['status'] = $row['status'] ?? ($childSchema['fields']['status']['default'] ?? 1);
+        }
+        if (isset($childSchema['fields']['is_deleted'])) {
+            $payload['is_deleted'] = 0;
+        }
+        $now = date('Y-m-d H:i:s');
+        if (isset($childSchema['fields']['created'])) {
+            $payload['created'] = $now;
+        }
+        if (isset($childSchema['fields']['updated'])) {
+            $payload['updated'] = $now;
+        }
+        $userId = $this->currentUserId();
+        if (isset($childSchema['fields']['createdby'])) {
+            $payload['createdby'] = $userId;
+        }
+        if (isset($childSchema['fields']['updatedby'])) {
+            $payload['updatedby'] = $userId;
+        }
+        return $payload;
+    }
+
+    protected function buildChildUpdatePayload(array $childSchema, array $row, string $foreignKey): array
+    {
+        $payload = [];
+        $skip = ['id', $foreignKey, 'created', 'createdby'];
+        foreach ($childSchema['fields'] as $field => $props) {
+            if (in_array($field, $skip, true)) {
+                continue;
+            }
+            if (!array_key_exists($field, $row)) {
+                continue;
+            }
+            $value = $row[$field];
+            if ($value === null) {
+                $payload[$field] = null;
+                continue;
+            }
+            $payload[$field] = $this->normalizePostedValue($field, $value);
+        }
+        if (isset($childSchema['fields']['is_deleted'])) {
+            $payload['is_deleted'] = 0;
+        }
+        $now = date('Y-m-d H:i:s');
+        if (isset($childSchema['fields']['updated'])) {
+            $payload['updated'] = $now;
+        }
+        if (isset($childSchema['fields']['updatedby'])) {
+            $payload['updatedby'] = $this->currentUserId();
+        }
+        return $payload;
+    }
+
+    protected function deleteChildRows(array $childSchema, array $ids): void
+    {
+        if (empty($ids)) {
+            return;
+        }
+        $ids = array_values(array_filter(array_map('intval', $ids), function ($value) {
+            return $value > 0;
+        }));
+        if (empty($ids)) {
+            return;
+        }
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        if (isset($childSchema['fields']['is_deleted'])) {
+            $set = ['is_deleted = 1'];
+            $values = [];
+            if (isset($childSchema['fields']['status'])) {
+                $set[] = 'status = 0';
+            }
+            if (isset($childSchema['fields']['updated'])) {
+                $set[] = 'updated = ?';
+                $values[] = date('Y-m-d H:i:s');
+            }
+            if (isset($childSchema['fields']['updatedby'])) {
+                $set[] = 'updatedby = ?';
+                $values[] = $this->currentUserId();
+            }
+            $values = array_merge($values, $ids);
+            $sql = 'UPDATE ' . $childSchema['table'] . ' SET ' . implode(', ', $set) . ' WHERE id IN (' . $placeholders . ')';
+        } else {
+            $sql = 'DELETE FROM ' . $childSchema['table'] . ' WHERE id IN (' . $placeholders . ')';
+            $values = $ids;
+        }
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute($values);
+    }
+
+    protected function buildInsertPayload(array $data) {
+        $payload = [];
+        $skip = ['id', 'created', 'updated', 'createdby', 'updatedby', 'is_deleted'];
+        foreach ($this->schema['fields'] as $field => $props) {
+            if (in_array($field, $skip, true)) {
+                continue;
+            }
+            if (array_key_exists($field, $data)) {
+                $payload[$field] = $this->normalizePostedValue($field, $data[$field]);
+            }
+        }
+        if ($this->schemaHasField('org_id') && (!array_key_exists('org_id', $payload) || $payload['org_id'] === '' || $payload['org_id'] === null)) {
+            $preferredOrg = $data['org_id'] ?? $this->activeOrganisationId();
+            if ($preferredOrg !== null && $preferredOrg !== '') {
+                $payload['org_id'] = (int) $preferredOrg;
+            }
+        }
+        if ($this->schemaHasField('status') && !array_key_exists('status', $payload)) {
+            $payload['status'] = $data['status'] ?? ($this->schema['fields']['status']['default'] ?? 1);
+        }
+        if ($this->schemaHasField('is_deleted')) {
+            $payload['is_deleted'] = 0;
+        }
+        $now = date('Y-m-d H:i:s');
+        if ($this->schemaHasField('created')) {
+            $payload['created'] = $now;
+        }
+        if ($this->schemaHasField('updated')) {
+            $payload['updated'] = $now;
+        }
+        $userId = $this->currentUserId();
+        if ($this->schemaHasField('createdby')) {
+            $payload['createdby'] = $userId;
+        }
+        if ($this->schemaHasField('updatedby')) {
+            $payload['updatedby'] = $userId;
+        }
+        return $payload;
+    }
+
+    protected function buildUpdatePayload(array $data) {
+        $payload = [];
+        $skip = ['id', 'created', 'createdby', 'is_deleted'];
+        foreach ($this->schema['fields'] as $field => $props) {
+            if (in_array($field, $skip, true)) {
+                continue;
+            }
+            if (array_key_exists($field, $data)) {
+                $payload[$field] = $this->normalizePostedValue($field, $data[$field]);
+            }
+        }
+        $now = date('Y-m-d H:i:s');
+        if ($this->schemaHasField('updated')) {
+            $payload['updated'] = $now;
+        }
+        if ($this->schemaHasField('updatedby')) {
+            $payload['updatedby'] = $this->currentUserId();
+        }
+        return $payload;
+    }
+
+    protected function activeOrganisationId(): ?int
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (!empty($_SESSION['active_org']['id'])) {
+            return (int) $_SESSION['active_org']['id'];
+        }
+        if (!empty($_SESSION['active_org_id'])) {
+            return (int) $_SESSION['active_org_id'];
+        }
+        return null;
+    }
+
+    protected function isQuickCreateRequest(): bool
+    {
+        if (isset($_GET['quickCreate']) && $_GET['quickCreate'] === '1') {
+            return true;
+        }
+        if (isset($_POST['quick_create']) && $_POST['quick_create'] === '1') {
+            return true;
+        }
+        return false;
+    }
+
+    protected function respondQuickCreateSuccess(int $rowId): void
+    {
+        $field = $_GET['quickField'] ?? $_POST['quick_field'] ?? '';
+        $label = $this->resolveQuickCreateLabel($rowId);
+        $payload = [
+            'type' => 'quick-create-success',
+            'field' => $field,
+            'value' => $rowId,
+            'label' => $label,
+        ];
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        if ($this->expectsJsonResponse()) {
+            header('Content-Type: application/json; charset=UTF-8');
+            echo $json;
+            exit;
+        }
+
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!doctype html><html><head><meta charset="utf-8"><title>Saved</title>'
+            . '<style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f8f9fa;margin:0;padding:24px;}'
+            . '.quick-create-feedback{background:#fff;border-radius:12px;padding:24px;box-shadow:0 20px 45px rgba(15,23,42,0.08);text-align:center;}'
+            . '.quick-create-feedback h1{font-size:1.25rem;margin-bottom:0.5rem;}'
+            . '.quick-create-feedback p{margin:0;color:#5f6b7c;}</style>'
+            . '</head><body>'
+            . '<div class="quick-create-feedback">'
+            . '<h1>Record saved</h1>'
+            . '<p>You can close this window.</p>'
+            . '</div>'
+            . '<script>if(window.parent){window.parent.postMessage(' . $json . ',"*");}</script>'
+            . '</body></html>';
+        exit;
+    }
+
+    protected function resolveQuickCreateLabel(int $rowId): string
+    {
+        $record = $this->fetchRecordById($rowId);
+        if (!$record) {
+            return (string) $rowId;
+        }
+        $labelColumn = $this->resolveRelationLabelColumn($this->table);
+        $label = $record[$labelColumn] ?? '';
+        if ($label === '') {
+            foreach ($record as $value) {
+                if (is_scalar($value) && $value !== '' && $value !== null) {
+                    $label = (string) $value;
+                    break;
+                }
+            }
+        }
+        return (string) ($label ?: $rowId);
+    }
+
+    protected function buildCrudModal() {
+        $modal = '<div class="modal fade" id="crudFormModal" tabindex="-1" aria-hidden="true">'
+            . '<div class="modal-dialog modal-lg modal-dialog-centered">'
+            . '<div class="modal-content">'
+            . '<div class="modal-header">'
+            . '<h5 class="modal-title">' . htmlspecialchars($this->schema['caption'] ?? 'Form') . '</h5>'
+            . '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>'
+            . '</div>'
+            . '<div class="modal-body" id="crudFormModalBody"></div>'
+            . '</div>'
+            . '</div>'
+            . '</div>';
+
+        $modal .= '<script>(function(){'
+            . 'var modalEl=document.getElementById("crudFormModal");'
+            . 'if(!modalEl){return;}'
+            . 'var modalBody=document.getElementById("crudFormModalBody");'
+            . 'var currentModal=null;'
+            . 'function getModal(){if(currentModal){return currentModal;}if(typeof bootstrap!=="undefined"){currentModal=new bootstrap.Modal(modalEl);return currentModal;}return null;}'
+            . 'function attachHandlers(scope){(scope||document).querySelectorAll("[data-crud-modal=\"true\"]").forEach(function(link){if(link.dataset.crudBound){return;}link.dataset.crudBound="1";link.addEventListener("click",function(ev){ev.preventDefault();var target=ev.currentTarget;var url=new URL(target.href,window.location.href);url.searchParams.set("modal","1");fetch(url).then(function(resp){return resp.text();}).then(function(html){modalBody.innerHTML=html;var modalInstance=getModal();if(modalInstance){modalInstance.show();attachHandlers(modalBody);}else{window.location=target.href;}}).catch(function(){window.location=target.href;});});});}'
+            . 'attachHandlers();'
+            . 'modalEl.addEventListener("hidden.bs.modal",function(){modalBody.innerHTML="";});'
+            . '})();</script>';
+
+        return $modal;
+    }
+
+    protected function prepareTaxIntegrationRequest(array $data): array
+    {
+        $this->taxIntegrationActive = false;
+        $this->pendingTaxLines = [];
+        if (!class_exists('TaxEngine')) {
+            return $data;
+        }
+        $prepared = TaxEngine::prepareRequest($this->schema, $data);
+        if (!$prepared) {
+            return $data;
+        }
+        $this->taxIntegrationActive = true;
+        $this->pendingTaxLines = $prepared['lines'] ?? [];
+        return $prepared['data'];
+    }
+
+    protected function normalizePostedValue(string $field, $value)
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $value = array_values(array_filter(array_map('trim', $value), 'strlen'));
+        return implode(',', $value);
+    }
+
+    protected function loadSchemaByModel(string $model): ?array
+    {
+        static $cache = [];
+        $key = strtolower($model);
+        if ($key === '') {
+            return null;
+        }
+        if (array_key_exists($key, $cache)) {
+            return $cache[$key];
+        }
+        $base = __DIR__ . '/models/';
+        $path = $base . $key . '.schema.json';
+        if (!file_exists($path)) {
+            $matches = glob($base . '*_' . $key . '.schema.json');
+            if (!empty($matches)) {
+                $path = $matches[0];
+            }
+        }
+        if (!file_exists($path)) {
+            return $cache[$key] = null;
+        }
+        $contents = file_get_contents($path);
+        $decoded = json_decode($contents, true);
+        return $cache[$key] = (is_array($decoded) ? $decoded : null);
+    }
+
+    protected function resolveRelationLabelColumn($table) {
+        static $cache = [];
+        if (isset($cache[$table])) {
+            return $cache[$table];
+        }
+        $pdo = Database::getInstance()->getConnection();
+        $stmt = $pdo->query('SHOW COLUMNS FROM `' . $table . '`');
+        $columns = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $preferredExact = ['name', 'title', 'caption'];
+        foreach ($preferredExact as $target) {
+            foreach ($columns as $column) {
+                if (strtolower($column['Field']) === $target) {
+                    return $cache[$table] = $column['Field'];
+                }
+            }
+        }
+        foreach ($columns as $column) {
+            if ($column['Field'] === 'id') continue;
+            if (strpos(strtolower($column['Field']), 'name') !== false) {
+                return $cache[$table] = $column['Field'];
+            }
+        }
+        foreach ($columns as $column) {
+            if ($column['Field'] !== 'id') {
+                return $cache[$table] = $column['Field'];
+            }
+        }
+        return $cache[$table] = 'id';
+    }
+}

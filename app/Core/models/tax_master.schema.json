@@ -1,0 +1,98 @@
+{
+    "module": "tax_master",
+    "table": "tax_master",
+    "caption": "Tax Master",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "ID",
+            "form": false,
+            "list": false
+        },
+        "tax_name": {
+            "type": "varchar",
+            "length": 150,
+            "caption": "Tax Name"
+        },
+        "tax_code": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Tax Code"
+        },
+        "description": {
+            "type": "text",
+            "nullable": true,
+            "caption": "Description"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "input": "select",
+            "options": [
+                {
+                    "value": 1,
+                    "label": "Active"
+                },
+                {
+                    "value": 0,
+                    "label": "Inactive"
+                }
+            ],
+            "caption": "Status"
+        },
+        "is_deleted": {
+            "type": "int",
+            "default": 0,
+            "input": "select",
+            "options": [
+                {
+                    "value": 0,
+                    "label": "No"
+                },
+                {
+                    "value": 1,
+                    "label": "Yes"
+                }
+            ],
+            "caption": "Deleted",
+            "form": false,
+            "list": false
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created",
+            "form": false,
+            "list": false
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated",
+            "form": false,
+            "list": false
+        },
+        "createdby": {
+            "type": "int",
+            "nullable": true,
+            "caption": "Created By",
+            "form": false,
+            "list": false
+        },
+        "updatedby": {
+            "type": "int",
+            "nullable": true,
+            "caption": "Updated By",
+            "form": false,
+            "list": false
+        }
+    },
+    "required": [
+        "tax_name",
+        "tax_code"
+    ]
+}

@@ -1,0 +1,75 @@
+{
+  "module": "payment_mode_master",
+  "table": "payment_mode_master",
+  "caption": "Payment Mode Master",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "ID", "form": false, "list": false },
+    "org_bank_detail_id": { "type": "int", "relation": "belongsTo", "model": "org_bank_details", "caption": "Organisation Bank" },
+    "mode_name": { "type": "varchar", "length": 150, "caption": "Mode Name" },
+    "mode_type": {
+      "type": "varchar",
+      "length": 30,
+      "input": "select",
+      "options": [
+        { "value": "cash", "label": "Cash" },
+        { "value": "bank_transfer", "label": "Bank Transfer" },
+        { "value": "upi", "label": "UPI" },
+        { "value": "cheque", "label": "Cheque" },
+        { "value": "other", "label": "Other" }
+      ],
+      "caption": "Mode Type"
+    },
+    "account_alias": { "type": "varchar", "length": 150, "nullable": true, "caption": "Account Alias" },
+    "is_default": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Yes" },
+        { "value": 0, "label": "No" }
+      ],
+      "caption": "Default Mode"
+    },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Active" },
+        { "value": 0, "label": "Inactive" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted",
+      "form": false,
+      "list": false
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created",
+      "form": false,
+      "list": false
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated",
+      "form": false,
+      "list": false
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By", "form": false, "list": false },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By", "form": false, "list": false }
+  },
+  "required": ["org_bank_detail_id", "mode_name", "mode_type"]
+}

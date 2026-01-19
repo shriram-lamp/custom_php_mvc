@@ -1,0 +1,539 @@
+<?php
+// Run this script to migrate all schemas in database/schemas to database tables
+require_once __DIR__ . '/app/Core/Database.php';
+require_once __DIR__ . '/app/Core/SchemaToMigration.php';
+require_once __DIR__ . '/app/Accounting/AccountingModule.php';
+
+$accessTableReady = false;
+$pendingAccessModules = [];
+
+$settingsFile = __DIR__ . '/config/master_settings.json';
+$masterSettings = [];
+if (file_exists($settingsFile)) {
+    $decoded = json_decode(file_get_contents($settingsFile), true);
+    if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+        $masterSettings = $decoded;
+    }
+}
+$accountingEnabled = $masterSettings['features']['accounting']['enabled'] ?? true;
+$taxationEnabled = $masterSettings['features']['taxation']['enabled'] ?? true;
+
+function seedDefaultRecord($table) {
+    static $factories = null;
+    if ($factories === null) {
+        $factories = [
+            'roles' => function () {
+                return ['name' => 'Administrator'];
+            },
+            'organisations' => function () {
+                $now = date('Y-m-d H:i:s');
+                return [
+                    'firm_name' => 'Default Firm',
+                    'firm_gst' => '',
+                    'firm_incharge' => 'Owner',
+                    'firm_address' => '',
+                    'firm_city' => 0,
+                    'firm_phone' => '',
+                    'firm_email' => 'firm@example.com',
+                    'status' => 1,
+                    'is_deleted' => 0,
+                    'created' => $now,
+                    'updated' => $now,
+                ];
+            },
+            'users' => function () {
+                $now = date('Y-m-d H:i:s');
+                return [
+                    'first_name' => 'Admin',
+                    'last_name' => 'User',
+                    'email' => 'admin@example.com',
+                    'mobile' => '',
+                    'username' => 'admin',
+                    'password' => 'admin',
+                    'role_id' => 1,
+                    'org_id' => '1',
+                    'vendor_id' => '',
+                    'status' => 1,
+                    'is_deleted' => 0,
+                    'created' => $now,
+                    'updated' => $now,
+                ];
+            },
+        ];
+    }
+
+    if (!isset($factories[$table])) {
+        return false;
+    }
+
+    $db = Database::getInstance()->getConnection();
+    $countStmt = $db->query("SELECT COUNT(*) FROM `$table`");
+    if ($countStmt && (int)$countStmt->fetchColumn() > 0) {
+        return false;
+    }
+
+    $data = $factories[$table]();
+    if (empty($data)) {
+        return false;
+    }
+
+    $columns = array_keys($data);
+    $placeholders = implode(',', array_fill(0, count($columns), '?'));
+    $columnSql = implode(',', array_map(function ($col) {
+        return "`$col`";
+    }, $columns));
+
+    $stmt = $db->prepare("INSERT INTO `$table` ($columnSql) VALUES ($placeholders)");
+    $stmt->execute(array_values($data));
+    return true;
+}
+
+function accessTableExists() {
+    try {
+        $db = Database::getInstance()->getConnection();
+        $db->query('SELECT 1 FROM accessrights LIMIT 1');
+        return true;
+    } catch (Exception $e) {
+        return false;
+    }
+}
+
+function addAccessEntries(array $modules, $roleId = 1, $access = 'all') {
+    if (!accessTableExists()) {
+        return false;
+    }
+    if (empty($modules)) {
+        return false;
+    }
+    $modules = array_unique(array_map('strtolower', $modules));
+    $db = Database::getInstance()->getConnection();
+    $deleteSql = 'DELETE FROM accessrights WHERE role_id = ? AND module IN ('
+        . implode(',', array_fill(0, count($modules), '?')) . ')';
+    $delete = $db->prepare($deleteSql);
+    $delete->execute(array_merge([$roleId], $modules));
+
+    $now = date('Y-m-d H:i:s');
+    $insert = $db->prepare('INSERT INTO accessrights (module, role_id, access, created, updated) VALUES (?, ?, ?, ?, ?)');
+    foreach ($modules as $module) {
+        $insert->execute([$module, $roleId, $access, $now, $now]);
+    }
+    return true;
+}
+
+function builtinTaxationSchemas(): array {
+    return [
+        [
+            'module' => 'tax_master',
+            'table' => 'tax_master',
+            'caption' => 'Tax Master',
+            'list' => 'dynamic',
+            'fields' => [
+                'id' => [
+                    'type' => 'int',
+                    'auto_increment' => true,
+                    'primary' => true,
+                    'caption' => 'ID',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'tax_name' => [
+                    'type' => 'varchar',
+                    'length' => 150,
+                    'caption' => 'Tax Name',
+                ],
+                'tax_code' => [
+                    'type' => 'varchar',
+                    'length' => 50,
+                    'caption' => 'Tax Code',
+                ],
+                'description' => [
+                    'type' => 'text',
+                    'nullable' => true,
+                    'caption' => 'Description',
+                ],
+                'status' => [
+                    'type' => 'int',
+                    'default' => 1,
+                    'input' => 'select',
+                    'options' => [
+                        ['value' => 1, 'label' => 'Active'],
+                        ['value' => 0, 'label' => 'Inactive'],
+                    ],
+                    'caption' => 'Status',
+                ],
+                'is_deleted' => [
+                    'type' => 'int',
+                    'default' => 0,
+                    'input' => 'select',
+                    'options' => [
+                        ['value' => 0, 'label' => 'No'],
+                        ['value' => 1, 'label' => 'Yes'],
+                    ],
+                    'caption' => 'Deleted',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'created' => [
+                    'type' => 'timestamp',
+                    'default' => 'CURRENT_TIMESTAMP',
+                    'caption' => 'Created',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'updated' => [
+                    'type' => 'timestamp',
+                    'default' => 'CURRENT_TIMESTAMP',
+                    'on_update' => 'CURRENT_TIMESTAMP',
+                    'caption' => 'Updated',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'createdby' => [
+                    'type' => 'int',
+                    'nullable' => true,
+                    'caption' => 'Created By',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'updatedby' => [
+                    'type' => 'int',
+                    'nullable' => true,
+                    'caption' => 'Updated By',
+                    'form' => false,
+                    'list' => false,
+                ],
+            ],
+            'required' => ['tax_name', 'tax_code'],
+        ],
+        [
+            'module' => 'tax_rate_master',
+            'table' => 'tax_rate_master',
+            'caption' => 'Tax Rate Master',
+            'list' => 'dynamic',
+            'fields' => [
+                'id' => [
+                    'type' => 'int',
+                    'auto_increment' => true,
+                    'primary' => true,
+                    'caption' => 'ID',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'tax_master_id' => [
+                    'type' => 'int',
+                    'relation' => 'belongsTo',
+                    'model' => 'tax_master',
+                    'caption' => 'Tax Master',
+                ],
+                'rate_label' => [
+                    'type' => 'varchar',
+                    'length' => 100,
+                    'caption' => 'Rate Label',
+                ],
+                'tax_rate' => [
+                    'type' => 'decimal',
+                    'precision' => 10,
+                    'scale' => 4,
+                    'caption' => 'Rate (%)',
+                ],
+                'effective_from' => [
+                    'type' => 'date',
+                    'caption' => 'Effective From',
+                ],
+                'effective_to' => [
+                    'type' => 'date',
+                    'nullable' => true,
+                    'caption' => 'Effective To',
+                ],
+                'status' => [
+                    'type' => 'int',
+                    'default' => 1,
+                    'input' => 'select',
+                    'options' => [
+                        ['value' => 1, 'label' => 'Active'],
+                        ['value' => 0, 'label' => 'Inactive'],
+                    ],
+                    'caption' => 'Status',
+                ],
+                'is_deleted' => [
+                    'type' => 'int',
+                    'default' => 0,
+                    'input' => 'select',
+                    'options' => [
+                        ['value' => 0, 'label' => 'No'],
+                        ['value' => 1, 'label' => 'Yes'],
+                    ],
+                    'caption' => 'Deleted',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'created' => [
+                    'type' => 'timestamp',
+                    'default' => 'CURRENT_TIMESTAMP',
+                    'caption' => 'Created',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'updated' => [
+                    'type' => 'timestamp',
+                    'default' => 'CURRENT_TIMESTAMP',
+                    'on_update' => 'CURRENT_TIMESTAMP',
+                    'caption' => 'Updated',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'createdby' => [
+                    'type' => 'int',
+                    'nullable' => true,
+                    'caption' => 'Created By',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'updatedby' => [
+                    'type' => 'int',
+                    'nullable' => true,
+                    'caption' => 'Updated By',
+                    'form' => false,
+                    'list' => false,
+                ],
+            ],
+            'required' => ['tax_master_id', 'rate_label', 'tax_rate', 'effective_from'],
+        ],
+        [
+            'module' => 'tax_lines',
+            'table' => 'tax_lines',
+            'caption' => 'Tax Lines',
+            'list' => false,
+            'fields' => [
+                'id' => [
+                    'type' => 'int',
+                    'auto_increment' => true,
+                    'primary' => true,
+                    'caption' => 'ID',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'context_table' => [
+                    'type' => 'varchar',
+                    'length' => 120,
+                    'caption' => 'Context Table',
+                ],
+                'context_id' => [
+                    'type' => 'int',
+                    'caption' => 'Context ID',
+                ],
+                'tax_master_id' => [
+                    'type' => 'int',
+                    'relation' => 'belongsTo',
+                    'model' => 'tax_master',
+                    'caption' => 'Tax',
+                ],
+                'tax_rate_id' => [
+                    'type' => 'int',
+                    'relation' => 'belongsTo',
+                    'model' => 'tax_rate_master',
+                    'caption' => 'Tax Rate',
+                ],
+                'taxable_amount' => [
+                    'type' => 'decimal',
+                    'precision' => 14,
+                    'scale' => 2,
+                    'default' => 0,
+                    'caption' => 'Taxable Amount',
+                ],
+                'tax_percent' => [
+                    'type' => 'decimal',
+                    'precision' => 10,
+                    'scale' => 4,
+                    'default' => 0,
+                    'caption' => '%',
+                ],
+                'tax_amount' => [
+                    'type' => 'decimal',
+                    'precision' => 14,
+                    'scale' => 2,
+                    'default' => 0,
+                    'caption' => 'Tax Amount',
+                ],
+                'status' => [
+                    'type' => 'int',
+                    'default' => 1,
+                    'input' => 'select',
+                    'options' => [
+                        ['value' => 1, 'label' => 'Active'],
+                        ['value' => 0, 'label' => 'Inactive'],
+                    ],
+                    'caption' => 'Status',
+                    'form' => false,
+                ],
+                'is_deleted' => [
+                    'type' => 'int',
+                    'default' => 0,
+                    'input' => 'select',
+                    'options' => [
+                        ['value' => 0, 'label' => 'No'],
+                        ['value' => 1, 'label' => 'Yes'],
+                    ],
+                    'caption' => 'Deleted',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'created' => [
+                    'type' => 'timestamp',
+                    'default' => 'CURRENT_TIMESTAMP',
+                    'caption' => 'Created',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'updated' => [
+                    'type' => 'timestamp',
+                    'default' => 'CURRENT_TIMESTAMP',
+                    'on_update' => 'CURRENT_TIMESTAMP',
+                    'caption' => 'Updated',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'createdby' => [
+                    'type' => 'int',
+                    'nullable' => true,
+                    'caption' => 'Created By',
+                    'form' => false,
+                    'list' => false,
+                ],
+                'updatedby' => [
+                    'type' => 'int',
+                    'nullable' => true,
+                    'caption' => 'Updated By',
+                    'form' => false,
+                    'list' => false,
+                ],
+            ],
+            'required' => ['context_table', 'context_id', 'tax_rate_id', 'tax_amount'],
+        ],
+    ];
+}
+
+function writeSchemaToModelsDir(array $schema, string $modelsDir): void {
+    $baseName = $schema['module'] ?? $schema['table'] ?? null;
+    if ($baseName === null) {
+        throw new RuntimeException('Schema must define a module or table name.');
+    }
+    $fileName = strtolower($baseName) . '.schema.json';
+    $target = rtrim($modelsDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $fileName;
+    $encoded = json_encode($schema, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if ($encoded === false) {
+        throw new RuntimeException('Unable to encode schema for ' . $baseName);
+    }
+    if (file_put_contents($target, $encoded) === false) {
+        throw new RuntimeException('Unable to write schema file to ' . $target);
+    }
+}
+
+function migrateBuiltInTaxationSchemas(
+    string $modelsDir,
+    bool &$accessTableReady,
+    array &$pendingAccessModules
+): void {
+    $schemas = builtinTaxationSchemas();
+    if (empty($schemas)) {
+        return;
+    }
+    echo "Migrating built-in taxation schemas...\n";
+    foreach ($schemas as $schema) {
+        $moduleName = strtolower($schema['module'] ?? $schema['table'] ?? '');
+        if ($moduleName === '') {
+            continue;
+        }
+        echo "Migrating schema for {$moduleName}... ";
+        SchemaToMigration::migrateSchema($schema);
+        $seeded = !empty($schema['table']) ? seedDefaultRecord($schema['table']) : false;
+        writeSchemaToModelsDir($schema, $modelsDir);
+
+        if ($accessTableReady && accessTableExists()) {
+            addAccessEntries([$moduleName]);
+        } else {
+            $pendingAccessModules[] = $moduleName;
+        }
+        echo 'Done' . ($seeded ? ' (seeded default record)' : '') . "\n";
+    }
+}
+
+$schemasDir = __DIR__ . '/database/schemas';
+$modelsDir = __DIR__ . '/app/Core/models';
+if (!is_dir($modelsDir) && !mkdir($modelsDir, 0777, true) && !is_dir($modelsDir)) {
+    throw new RuntimeException('Unable to create core/models directory for schema copies.');
+}
+
+$files = scandir($schemasDir);
+$coreAccessModules = ['users', 'organisations', 'roles', 'accessrights'];
+$taxationModules = ['tax_master', 'tax_rate_master', 'tax_lines'];
+foreach ($files as $file) {
+    if (pathinfo($file, PATHINFO_EXTENSION) === 'json') {
+        $schemaPath = $schemasDir . '/' . $file;
+        $schema = json_decode(file_get_contents($schemaPath), true);
+        if (!is_array($schema)) {
+            echo "Skipping $file due to invalid schema definition.\n";
+            continue;
+        }
+
+        $cleanName = preg_replace('/^\d+[_-]*/', '', $file);
+        $moduleName = strtolower($schema['module'] ?? $schema['table'] ?? pathinfo($cleanName, PATHINFO_FILENAME));
+        if (in_array($moduleName, $taxationModules, true)) {
+            $reason = $taxationEnabled
+                ? 'Skipping schema file because taxation uses built-in definitions.'
+                : 'Skipping schema file because taxation is disabled.';
+            echo $reason . "\n";
+            continue;
+        }
+
+        echo "Migrating $file... ";
+
+        SchemaToMigration::migrate($schemaPath);
+
+        $seeded = false;
+        if (!empty($schema['table'])) {
+            $seeded = seedDefaultRecord($schema['table']);
+        }
+
+        if ($schema['table'] === 'accessrights') {
+            $accessTableReady = true;
+            $pendingAccessModules[] = 'accessrights';
+            $queue = array_unique(array_merge($coreAccessModules, $pendingAccessModules));
+            addAccessEntries($queue);
+            $pendingAccessModules = [];
+        } else {
+            if ($accessTableReady && accessTableExists()) {
+                addAccessEntries([$moduleName]);
+            } else {
+                $pendingAccessModules[] = $moduleName;
+            }
+        }
+
+        $destination = $modelsDir . '/' . $cleanName;
+        if (!copy($schemaPath, $destination)) {
+            throw new RuntimeException("Failed to copy $file to core/models.");
+        }
+        echo 'Done' . ($seeded ? ' (seeded default record)' : '') . "\n";
+    }
+}
+
+if ($taxationEnabled) {
+    migrateBuiltInTaxationSchemas($modelsDir, $accessTableReady, $pendingAccessModules);
+} else {
+    echo "Taxation module disabled via master_settings.json. Skipping built-in taxation schemas.\n";
+}
+
+if ($accountingEnabled) {
+    echo "Migrating accounting module... ";
+    AccountingModule::migrate();
+    addAccessEntries(['accounting', 'bank_accounts']);
+    echo "Done\n";
+} else {
+    echo "Accounting module disabled via master_settings.json. Skipping...\n";
+}
+
+if (!empty($pendingAccessModules) && accessTableExists()) {
+    addAccessEntries(array_unique($pendingAccessModules));
+    $pendingAccessModules = [];
+}
+echo "All migrations complete.\n";

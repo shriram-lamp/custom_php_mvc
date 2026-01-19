@@ -1,0 +1,13 @@
+{
+  "features": {
+    "accounting": {
+      "enabled": true
+    },
+    "taxation": {
+      "enabled": true
+    },
+    "approval_matrix": {
+      "enabled": true
+    }
+  }
+}

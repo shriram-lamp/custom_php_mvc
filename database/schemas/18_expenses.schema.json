@@ -1,0 +1,107 @@
+{
+  "module": "expenses",
+  "table": "expenses",
+  "caption": "Expenses",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Expense ID", "form": false, "list": false },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Organisation" },
+    "company_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Company" },
+    "vendor_id": { "type": "int", "relation": "belongsTo", "model": "vendors", "nullable": true, "caption": "Vendor" },
+    "employee_id": { "type": "int", "relation": "belongsTo", "model": "employee", "nullable": true, "caption": "Employee" },
+    "expense_item_id": { "type": "int", "relation": "belongsTo", "model": "expenses_item_master", "caption": "Expense Item" },
+    "expense_no": { "type": "varchar", "length": 100, "caption": "Expense #" },
+    "invoice_no": { "type": "varchar", "length": 100, "nullable": true, "caption": "Invoice #" },
+    "expense_date": { "type": "date", "caption": "Expense Date" },
+    "entry_date": { "type": "date", "caption": "Entry Date" },
+    "due_date": { "type": "date", "caption": "Due Date", "help": "Defaults to entry date + 7 days" },
+    "expense_type": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "goods", "label": "Goods" },
+        { "value": "services", "label": "Services" }
+      ],
+      "caption": "Expense Type"
+    },
+    "payment_mode": {
+      "type": "varchar",
+      "length": 30,
+      "input": "select",
+      "options": [
+        { "value": "cash", "label": "Cash" },
+        { "value": "card", "label": "Card" },
+        { "value": "bank", "label": "Bank Transfer" },
+        { "value": "petty_cash", "label": "Petty Cash" }
+      ],
+      "caption": "Payment Mode"
+    },
+    "description": { "type": "text", "nullable": true, "caption": "Description" },
+    "receipt_no": { "type": "varchar", "length": 100, "nullable": true, "caption": "Receipt #" },
+    "receipt_copy": { "type": "varchar", "length": 255, "input": "file", "nullable": true, "caption": "Receipt Copy" },
+    "base_amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Base Amount" },
+    "tax_total": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Tax Total" },
+    "net_payable": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Net Payable" },
+    "status": {
+      "type": "varchar",
+      "length": 20,
+      "default": "booked",
+      "input": "select",
+      "options": [
+        { "value": "booked", "label": "Booked" },
+        { "value": "approved", "label": "Approved" },
+        { "value": "paid", "label": "Paid" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted",
+      "form": false,
+      "list": false
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created",
+      "form": false,
+      "list": false
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated",
+      "form": false,
+      "list": false
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By", "form": false, "list": false },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By", "form": false, "list": false }
+  },
+  "required": [
+    "org_id",
+    "company_id",
+    "expense_item_id",
+    "expense_date",
+    "entry_date",
+    "base_amount",
+    "net_payable"
+  ],
+  "tax_integration": {
+    "enabled": true,
+    "mode": "multiple",
+    "taxable_field": "base_amount",
+    "total_field": "net_payable",
+    "tax_total_field": "tax_total",
+    "after_field": "base_amount",
+    "scale": 2,
+    "percent_scale": 4
+  }
+}

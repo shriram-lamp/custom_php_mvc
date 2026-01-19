@@ -1,0 +1,128 @@
+{
+    "module": "tax_lines",
+    "table": "tax_lines",
+    "caption": "Tax Lines",
+    "list": false,
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "ID",
+            "form": false,
+            "list": false
+        },
+        "context_table": {
+            "type": "varchar",
+            "length": 120,
+            "caption": "Context Table"
+        },
+        "context_id": {
+            "type": "int",
+            "caption": "Context ID"
+        },
+        "tax_master_id": {
+            "type": "int",
+            "relation": "belongsTo",
+            "model": "tax_master",
+            "caption": "Tax"
+        },
+        "tax_rate_id": {
+            "type": "int",
+            "relation": "belongsTo",
+            "model": "tax_rate_master",
+            "caption": "Tax Rate"
+        },
+        "taxable_amount": {
+            "type": "decimal",
+            "precision": 14,
+            "scale": 2,
+            "default": 0,
+            "caption": "Taxable Amount"
+        },
+        "tax_percent": {
+            "type": "decimal",
+            "precision": 10,
+            "scale": 4,
+            "default": 0,
+            "caption": "%"
+        },
+        "tax_amount": {
+            "type": "decimal",
+            "precision": 14,
+            "scale": 2,
+            "default": 0,
+            "caption": "Tax Amount"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "input": "select",
+            "options": [
+                {
+                    "value": 1,
+                    "label": "Active"
+                },
+                {
+                    "value": 0,
+                    "label": "Inactive"
+                }
+            ],
+            "caption": "Status",
+            "form": false
+        },
+        "is_deleted": {
+            "type": "int",
+            "default": 0,
+            "input": "select",
+            "options": [
+                {
+                    "value": 0,
+                    "label": "No"
+                },
+                {
+                    "value": 1,
+                    "label": "Yes"
+                }
+            ],
+            "caption": "Deleted",
+            "form": false,
+            "list": false
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created",
+            "form": false,
+            "list": false
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated",
+            "form": false,
+            "list": false
+        },
+        "createdby": {
+            "type": "int",
+            "nullable": true,
+            "caption": "Created By",
+            "form": false,
+            "list": false
+        },
+        "updatedby": {
+            "type": "int",
+            "nullable": true,
+            "caption": "Updated By",
+            "form": false,
+            "list": false
+        }
+    },
+    "required": [
+        "context_table",
+        "context_id",
+        "tax_rate_id",
+        "tax_amount"
+    ]
+}
