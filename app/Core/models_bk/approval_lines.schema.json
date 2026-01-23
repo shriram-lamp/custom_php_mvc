@@ -1,0 +1,65 @@
+{
+  "module": "approval_lines",
+  "table": "approval_lines",
+  "caption": "Approval Lines",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "ID" },
+    "module": { "type": "varchar", "length": 150, "caption": "Module" },
+    "row_id": { "type": "int", "caption": "Row ID" },
+    "user_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "users",
+      "caption": "Approver"
+    },
+    "level": { "type": "int", "caption": "Level" },
+    "approval_status": {
+      "type": "varchar",
+      "length": 20,
+      "caption": "Approval Status",
+      "input": "select",
+      "options": [
+        { "value": "pending", "label": "Pending" },
+        { "value": "approved", "label": "Approved" },
+        { "value": "reject", "label": "Rejected" }
+      ],
+      "default": "pending"
+    },
+    "reject_reason": { "type": "text", "caption": "Reject Reason", "nullable": true },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Active" },
+        { "value": 0, "label": "Inactive" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted"
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created"
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated"
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By" },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By" }
+  },
+  "required": ["module", "row_id", "user_id", "level"]
+}

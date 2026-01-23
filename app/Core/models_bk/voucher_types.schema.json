@@ -1,0 +1,58 @@
+{
+    "module": "voucher_types",
+    "table": "voucher_types",
+    "caption": "Voucher Types",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "name": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Name"
+        },
+        "code": {
+            "type": "varchar",
+            "length": 10,
+            "caption": "Code"
+        },
+        "nature": {
+            "type": "varchar",
+            "length": 20,
+            "caption": "Nature"
+        },
+        "tally_voucher_type": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Tally Voucher Type"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        },
+        "createdby": {
+            "type": "int",
+            "caption": "Createdby"
+        },
+        "updatedby": {
+            "type": "int",
+            "caption": "Updatedby"
+        }
+    }
+}

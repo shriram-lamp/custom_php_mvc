@@ -1,0 +1,66 @@
+{
+    "module": "receipt_links",
+    "table": "receipt_links",
+    "caption": "Receipt Links",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "receipt_id": {
+            "type": "int",
+            "caption": "Receipt Id"
+        },
+        "journal_id": {
+            "type": "int",
+            "caption": "Journal Id"
+        },
+        "payment_mode": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Payment Mode"
+        },
+        "bank_account_id": {
+            "type": "int",
+            "caption": "Bank Account Id"
+        },
+        "reference_no": {
+            "type": "varchar",
+            "length": 100,
+            "caption": "Reference No"
+        },
+        "receipt_date": {
+            "type": "datetime",
+            "caption": "Receipt Date"
+        },
+        "amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "caption": "Amount"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

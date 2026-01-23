@@ -1,0 +1,55 @@
+{
+    "module": "bank_reconciliations",
+    "table": "bank_reconciliations",
+    "caption": "Bank Reconciliations",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "journal_id": {
+            "type": "int",
+            "caption": "Journal Id"
+        },
+        "bank_account_id": {
+            "type": "int",
+            "caption": "Bank Account Id"
+        },
+        "statement_date": {
+            "type": "date",
+            "caption": "Statement Date"
+        },
+        "cleared_flag": {
+            "type": "int",
+            "default": 0,
+            "caption": "Cleared Flag"
+        },
+        "cleared_on": {
+            "type": "date",
+            "caption": "Cleared On"
+        },
+        "remarks": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Remarks"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

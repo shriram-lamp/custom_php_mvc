@@ -1,0 +1,55 @@
+{
+    "module": "fiscal_periods",
+    "table": "fiscal_periods",
+    "caption": "Fiscal Periods",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "period_name": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Period Name"
+        },
+        "period_start": {
+            "type": "date",
+            "caption": "Period Start"
+        },
+        "period_end": {
+            "type": "date",
+            "caption": "Period End"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "locked_by": {
+            "type": "int",
+            "caption": "Locked By"
+        },
+        "locked_at": {
+            "type": "datetime",
+            "caption": "Locked At"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

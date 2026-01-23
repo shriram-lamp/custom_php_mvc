@@ -1,0 +1,135 @@
+{
+  "module": "bills",
+  "table": "bills",
+  "caption": "Bills",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Bill ID", "form": false, "list": false },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Company" },
+    "consignee_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "vendors",
+      "caption": "Consignee",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Consignee details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    },
+    "buyer_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "vendors",
+      "caption": "Buyer",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Buyer details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    },
+    "bill_no": { "type": "varchar", "length": 100, "caption": "Bill #" },
+    "bill_date": { "type": "date", "input": "date", "caption": "Bill Date", "default_today": true },
+    "due_date": { "type": "date", "input": "date", "caption": "Due Date", "default_today": true },
+    "bill_type": {
+      "type": "varchar",
+      "length": 30,
+      "input": "select",
+      "options": [
+        { "value": "purchase", "label": "Purchase" },
+        { "value": "service", "label": "Service" },
+        { "value": "commission", "label": "Commission" }
+      ],
+      "caption": "Bill Type"
+    },
+    "is_reimbursement": {
+      "type": "int",
+      "default": 0,
+      "input": "switch",
+      "caption": "Reimbursement",
+      "help": "Toggle on if this bill is a reimbursement claim"
+    },
+    "base_amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Base Amount" },
+    "tax_total": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Tax Total" },
+    "net_payable": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Net Payable" },
+    "payment_status": {
+      "type": "varchar",
+      "length": 20,
+      "default": "pending",
+      "input": "select",
+      "options": [
+        { "value": "pending", "label": "Pending" },
+        { "value": "partial", "label": "Partially Paid" },
+        { "value": "paid", "label": "Paid" },
+        { "value": "overdue", "label": "Overdue" }
+      ],
+      "caption": "Payment Status"
+    },
+    "notes": { "type": "text", "caption": "Notes" },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Active" },
+        { "value": 0, "label": "Inactive" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted"
+    },
+    "created": { "type": "timestamp", "default": "CURRENT_TIMESTAMP", "caption": "Created" },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated"
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By" },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By" }
+  },
+  "required": [
+    "org_id",
+    "consignee_id",
+    "buyer_id",
+    "bill_no",
+    "bill_date",
+    "base_amount",
+    "net_payable"
+  ],
+  "tax_integration": {
+    "enabled": true,
+    "mode": "multiple",
+    "taxable_field": "base_amount",
+    "total_field": "net_payable",
+    "tax_total_field": "tax_total",
+    "after_field": "base_amount",
+    "scale": 2,
+    "percent_scale": 4,
+    "default_rates": []
+  }
+}

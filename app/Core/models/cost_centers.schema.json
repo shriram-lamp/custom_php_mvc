@@ -1,0 +1,62 @@
+{
+    "module": "cost_centers",
+    "table": "cost_centers",
+    "caption": "Cost Centers",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "name": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Name"
+        },
+        "code": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Code"
+        },
+        "parent_cost_center_id": {
+            "type": "int",
+            "default": 0,
+            "caption": "Parent Cost Center Id"
+        },
+        "tally_cost_center": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Tally Cost Center"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        },
+        "createdby": {
+            "type": "int",
+            "caption": "Createdby"
+        },
+        "updatedby": {
+            "type": "int",
+            "caption": "Updatedby"
+        }
+    }
+}

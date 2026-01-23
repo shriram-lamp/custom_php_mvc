@@ -355,7 +355,7 @@ if ($isModalLayout) {
                                     <a class="nav-link menu-link<?= $childActive ? ' active' : '' ?>" href="#<?= htmlspecialchars($collapseId, ENT_QUOTES) ?>" data-bs-toggle="collapse" role="button" aria-expanded="<?= $childActive ? 'true' : 'false' ?>">
                                         <i class="<?= htmlspecialchars($iconClass, ENT_QUOTES) ?>"></i> <span><?= htmlspecialchars($item['label'], ENT_QUOTES) ?></span>
                                     </a>
-                                    <div class="collapse menu-dropdown<?= $childActive ? ' show' : '' ?>" id="<?= htmlspecialchars($collapseId, ENT_QUOTES) ?>">
+                                    <div class="collapse menu-dropdown<?= $childActive ? ' show' : '' ?>" id="<?= htmlspecialchars($collapseId, ENT_QUOTES) ?>" data-bs-parent="#navbar-nav">
                                         <ul class="nav nav-sm flex-column">
                                             <?php foreach ($item['children'] as $child): ?>
                                                 <?php $childIcon = $child['menu_icon'] ?? null; ?>

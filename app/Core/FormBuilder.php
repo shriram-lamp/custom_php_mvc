@@ -20,6 +20,10 @@ class FormBuilder
         $requiresMultipart = self::requiresMultipart($fields);
         $formId = 'crudForm_' . md5($modelParam . ($data['id'] ?? 'new'));
         $modelEsc = htmlspecialchars($modelParam, ENT_QUOTES);
+        $detailPanelEnabled = self::schemaHasDetailPanels($fields);
+        $detailPanelInstances = [];
+        $detailOffcanvasId = $detailPanelEnabled ? $formId . '_detailOffcanvas' : '';
+        $detailOffcanvasLabelId = $detailPanelEnabled ? $detailOffcanvasId . '_label' : '';
 
         $html = '<div class="card border-0 shadow-sm">';
         $html .= '<div class="card-header border-0 pb-0">';
@@ -28,9 +32,15 @@ class FormBuilder
         $html .= '<p class="fs-xs text-uppercase text-muted mb-1">Form</p>';
         $html .= '<h4 class="card-title mb-0">' . htmlspecialchars($formCaption) . '</h4>';
         $html .= '</div>';
+        $html .= '<div class="d-flex flex-wrap align-items-center gap-2">';
         if ($isEdit && isset($data['id'])) {
             $html .= '<span class="badge bg-dark-subtle text-dark">Record #' . htmlspecialchars($data['id']) . '</span>';
         }
+        if ($detailPanelEnabled) {
+            $offcanvasAttr = htmlspecialchars($detailOffcanvasId, ENT_QUOTES);
+            $html .= '<button type="button" class="btn btn-secondary" data-detail-offcanvas-toggle="' . $offcanvasAttr . '" data-bs-toggle="offcanvas" data-bs-target="#' . $offcanvasAttr . '" aria-controls="' . $offcanvasAttr . '"><i class="bi bi-person-vcard me-1"></i>Linked Records</button>';
+        }
+        $html .= '</div>';
         $html .= '</div></div>';
 
         $actionUrl = '?model=' . $modelEsc . '&action=' . $actionSuffix;
@@ -136,6 +146,13 @@ class FormBuilder
             }
             $html .= '</div></div>';
 
+            if (self::fieldHasDetailPanel($props)) {
+                $panelMeta = self::buildDetailPanelInstance($modelParam, $formId, $name, $label, $props, $fieldId, $value);
+                if ($panelMeta) {
+                    $detailPanelInstances[] = $panelMeta;
+                }
+            }
+
             if (!empty($hasManyBlocks[$name])) {
                 foreach ($hasManyBlocks[$name] as $blockHtml) {
                     $html .= $blockHtml;
@@ -187,8 +204,14 @@ class FormBuilder
         $html .= '</div>';
 
         $html .= '</form></div></div>';
+        if (!empty($detailPanelInstances)) {
+            $html .= self::renderDetailOffcanvas($detailPanelInstances, $detailOffcanvasId, $detailOffcanvasLabelId);
+        }
         if ($hasAutofillFields) {
             $html .= self::buildAutofillScript($formId);
+        }
+        if (!empty($detailPanelInstances)) {
+            $html .= self::buildDetailPanelScript($detailPanelInstances, $detailOffcanvasId);
         }
         return $html;
     }
@@ -263,9 +286,15 @@ class FormBuilder
         }
 
         if ($inputType === 'file' || $type === 'file') {
-            $input = '<input type="file" class="form-control" id="' . $fieldId . '" name="' . htmlspecialchars($name, ENT_QUOTES) . '" ' . $requiredAttr . '>';
+            $attributes = array_filter([$requiredAttr, self::buildFileAcceptAttribute($props)]);
+            $attrString = empty($attributes) ? '' : ' ' . implode(' ', $attributes);
+            $input = '<input type="file" class="form-control" id="' . $fieldId . '" name="' . htmlspecialchars($name, ENT_QUOTES) . '"' . $attrString . '>';
             if (!empty($value)) {
                 $input .= '<div class="form-text">Current: ' . htmlspecialchars((string) $value) . '</div>';
+            }
+            $allowedList = self::parseAllowedExtensions($props);
+            if (!empty($allowedList)) {
+                $input .= '<div class="form-text">Allowed types: ' . htmlspecialchars(strtoupper(implode(', ', $allowedList)), ENT_QUOTES) . '</div>';
             }
             return $input;
         }
@@ -583,6 +612,63 @@ class FormBuilder
         return $base . '&' . http_build_query($params);
     }
 
+    protected static function parseAllowedExtensions(array $props): array
+    {
+        $raw = $props['allowed_extensions'] ?? $props['allowed_types'] ?? null;
+        if ($raw === null) {
+            return [];
+        }
+        if (is_string($raw)) {
+            $raw = preg_split('/[\s,]+/', $raw);
+        }
+        if (!is_array($raw)) {
+            return [];
+        }
+        $result = [];
+        foreach ($raw as $token) {
+            if (!is_string($token)) {
+                continue;
+            }
+            $token = trim(strtolower($token));
+            if ($token === '') {
+                continue;
+            }
+            if (strpos($token, '/') === false) {
+                $token = ltrim($token, '.');
+            }
+            if ($token === '') {
+                continue;
+            }
+            $result[$token] = true;
+        }
+        return array_keys($result);
+    }
+
+    protected static function buildFileAcceptAttribute(array $props): string
+    {
+        $allowed = self::parseAllowedExtensions($props);
+        $acceptValues = [];
+        foreach ($allowed as $token) {
+            if ($token === '*/*') {
+                $acceptValues = [];
+                break;
+            }
+            if (strpos($token, '/') !== false) {
+                $acceptValues[$token] = strtolower($token);
+                continue;
+            }
+            $extension = '.' . strtolower(ltrim($token, '.'));
+            $acceptValues[$extension] = $extension;
+        }
+        if (empty($acceptValues)) {
+            if (!empty($props['accept']) && is_string($props['accept'])) {
+                return 'accept="' . htmlspecialchars($props['accept'], ENT_QUOTES) . '"';
+            }
+            return '';
+        }
+        return 'accept="' . htmlspecialchars(implode(',', array_values($acceptValues)), ENT_QUOTES) . '"';
+    }
+
     protected static function resolveDefaultValue(string $field, array $props)
     {
         if ($field === 'org_id') {
@@ -714,6 +800,413 @@ class FormBuilder
             target.dataset.userModified = '1';
         });
     });
+})();
+</script>
+HTML;
+    }
+
+    protected static function schemaHasDetailPanels(array $fields): bool
+    {
+        foreach ($fields as $field => $props) {
+            if (self::shouldSkipField((string) $field, is_array($props) ? $props : [])) {
+                continue;
+            }
+            if (is_array($props) && self::fieldHasDetailPanel($props)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    protected static function fieldHasDetailPanel(array $props): bool
+    {
+        $panelConfig = $props['detail_panel'] ?? null;
+        if ($panelConfig === null || $panelConfig === false) {
+            return false;
+        }
+        if (is_array($panelConfig) && array_key_exists('enabled', $panelConfig) && $panelConfig['enabled'] === false) {
+            return false;
+        }
+        $relation = strtolower($props['relation'] ?? '');
+        return $relation === 'belongsto' && !empty($props['model']);
+    }
+
+    protected static function buildDetailPanelInstance(string $modelParam, string $formId, string $fieldName, string $label, array $props, string $fieldId, $value): ?array
+    {
+        if (!self::fieldHasDetailPanel($props)) {
+            return null;
+        }
+        $relationModel = (string) ($props['model'] ?? '');
+        $relationSchema = self::loadSchemaDefinition($relationModel);
+        if (!$relationSchema || empty($relationSchema['fields'])) {
+            return null;
+        }
+        $config = $props['detail_panel'];
+        if ($config === true) {
+            $config = [];
+        }
+        if (!is_array($config)) {
+            $config = [];
+        }
+        $panelId = $formId . '_detail_' . preg_replace('/[^a-z0-9_]+/i', '_', $fieldName);
+        $fieldsMeta = self::resolveDetailPanelFields($config, $relationSchema);
+        $title = $config['title'] ?? ($label . ' details');
+        $emptyCopy = $config['empty_copy'] ?? ('Select ' . strtolower($label) . ' to preview details.');
+        $badge = $config['badge'] ?? ($relationSchema['caption'] ?? ucfirst(str_replace('_', ' ', $relationModel)));
+        $initialValue = is_scalar($value) ? (int) $value : 0;
+        $record = $initialValue > 0 ? self::fetchDetailPanelRecord($relationSchema, $initialValue) : null;
+        return [
+            'field' => $fieldName,
+            'field_id' => $fieldId,
+            'panel_id' => $panelId,
+            'title' => $title,
+            'badge' => $badge,
+            'empty_copy' => $emptyCopy,
+            'request_url' => '?model=' . rawurlencode($modelParam) . '&action=relationDetails&field=' . rawurlencode($fieldName),
+            'fields' => $fieldsMeta,
+            'record' => $record,
+        ];
+    }
+
+    protected static function resolveDetailPanelFields(array $config, array $relationSchema): array
+    {
+        $fields = [];
+        $requested = $config['fields'] ?? [];
+        if (is_array($requested) && !empty($requested)) {
+            foreach ($requested as $key => $entry) {
+                if (is_array($entry)) {
+                    $field = (string) ($entry['field'] ?? $key ?? '');
+                    $label = $entry['label'] ?? ($relationSchema['fields'][$field]['caption'] ?? ucfirst(str_replace('_', ' ', $field)));
+                } else {
+                    $field = is_string($entry) ? $entry : (string) $key;
+                    $label = $relationSchema['fields'][$field]['caption'] ?? ucfirst(str_replace('_', ' ', $field));
+                }
+                if ($field === '' || empty($relationSchema['fields'][$field])) {
+                    continue;
+                }
+                $fields[] = ['field' => $field, 'label' => $label];
+            }
+        }
+        if (empty($fields)) {
+            foreach ($relationSchema['fields'] as $name => $props) {
+                if (in_array($name, ['id', 'is_deleted', 'status', 'created', 'updated', 'createdby', 'updatedby'], true)) {
+                    continue;
+                }
+                $fields[] = [
+                    'field' => $name,
+                    'label' => $props['caption'] ?? ucfirst(str_replace('_', ' ', $name)),
+                ];
+                if (count($fields) >= 6) {
+                    break;
+                }
+            }
+        }
+        if (empty($fields) && isset($relationSchema['fields']['id'])) {
+            $fields[] = ['field' => 'id', 'label' => 'ID'];
+        }
+        return $fields;
+    }
+
+    protected static function renderDetailOffcanvas(array $panels, string $offcanvasId, string $labelId): string
+    {
+        if (empty($panels) || $offcanvasId === '') {
+            return '';
+        }
+        $offcanvasAttr = htmlspecialchars($offcanvasId, ENT_QUOTES);
+        $labelAttr = htmlspecialchars($labelId, ENT_QUOTES);
+        $html = '<div class="offcanvas offcanvas-end" tabindex="-1" id="' . $offcanvasAttr . '" aria-labelledby="' . $labelAttr . '">';
+        $html .= '<div class="offcanvas-header border-bottom">';
+        $html .= '<h5 class="offcanvas-title" id="' . $labelAttr . '">Linked Records</h5>';
+        $html .= '<button type="button" class="btn-close text-reset" data-bs-dismiss="offcanvas" aria-label="Close"></button>';
+        $html .= '</div>';
+        $html .= '<div class="offcanvas-body p-0 overflow-hidden">';
+        $html .= '<div data-simplebar style="height: calc(100vh - 112px);">';
+        $html .= '<div class="p-4">';
+        $html .= self::renderDetailPanelStack($panels);
+        $html .= '</div>';
+        $html .= '</div>';
+        $html .= '</div>';
+        $html .= '<div class="offcanvas-footer border-top p-3 text-center">';
+        $html .= '<span class="text-muted fs-sm">Select a related record to preview its details here.</span>';
+        $html .= '</div>';
+        $html .= '</div>';
+        return $html;
+    }
+
+    protected static function renderDetailPanelStack(array $panels): string
+    {
+        if (empty($panels)) {
+            return '<div class="card border-0 shadow-sm"><div class="card-body text-muted">No linked records configured.</div></div>';
+        }
+        $html = '<div class="detail-panel-stack d-flex flex-column gap-3">';
+        foreach ($panels as $panel) {
+            $html .= self::renderDetailPanelCard($panel);
+        }
+        $html .= '</div>';
+        return $html;
+    }
+
+    protected static function renderDetailPanelCard(array $panel): string
+    {
+        $panelId = htmlspecialchars($panel['panel_id'], ENT_QUOTES);
+        $title = htmlspecialchars($panel['title'], ENT_QUOTES);
+        $badge = htmlspecialchars($panel['badge'] ?? '', ENT_QUOTES);
+        $hasRecord = !empty($panel['record']);
+        $bodyClasses = 'detail-panel-body' . ($hasRecord ? '' : ' d-none');
+        $emptyClasses = 'detail-panel-empty text-muted' . ($hasRecord ? ' d-none' : '');
+        $bodyContent = $hasRecord ? self::renderDetailPanelRows($panel, $panel['record']) : '';
+        $emptyCopy = htmlspecialchars($panel['empty_copy'], ENT_QUOTES);
+        $html = '<div class="card border-0 shadow-sm relation-detail-card" id="' . $panelId . '">';
+        $html .= '<div class="card-header d-flex align-items-center justify-content-between">';
+        $html .= '<div><p class="fs-xs text-uppercase text-muted mb-1">Linked record</p><h5 class="card-title mb-0">' . $title . '</h5></div>';
+        if ($badge !== '') {
+            $html .= '<span class="badge bg-dark-subtle text-dark">' . $badge . '</span>';
+        }
+        $html .= '</div>';
+        $html .= '<div class="card-body">';
+        $html .= '<div class="detail-panel-loading d-none mb-3" data-detail-loading><div class="spinner-border spinner-border-sm text-primary me-2" role="status"></div><span class="text-muted">Loading details...</span></div>';
+        $html .= '<div class="alert alert-danger d-none mb-3" data-detail-error></div>';
+        $html .= '<div class="' . $emptyClasses . '" data-detail-empty>' . $emptyCopy . '</div>';
+        $html .= '<div class="' . $bodyClasses . '" data-detail-body>' . $bodyContent . '</div>';
+        $html .= '</div></div>';
+        return $html;
+    }
+
+    protected static function renderDetailPanelRows(array $panel, array $record): string
+    {
+        if (empty($record)) {
+            return '';
+        }
+        $html = '<div class="detail-panel-fields">';
+        foreach ($panel['fields'] as $meta) {
+            $field = $meta['field'];
+            $label = htmlspecialchars($meta['label'] ?? $field, ENT_QUOTES);
+            $value = self::formatDetailPanelValue($record[$field] ?? null);
+            $html .= '<div class="mb-3">';
+            $html .= '<div class="text-muted text-uppercase fs-xxs">' . $label . '</div>';
+            $html .= '<div class="fw-semibold">' . $value . '</div>';
+            $html .= '</div>';
+        }
+        $html .= '</div>';
+        return $html;
+    }
+
+    protected static function formatDetailPanelValue($value): string
+    {
+        if ($value === null || $value === '') {
+            return '<span class="text-muted">Not provided</span>';
+        }
+        if (is_array($value)) {
+            $value = implode(', ', array_values(array_filter(array_map('trim', $value), 'strlen')));
+        }
+        $encoded = htmlspecialchars((string) $value, ENT_QUOTES);
+        return nl2br($encoded);
+    }
+
+    protected static function fetchDetailPanelRecord(array $relationSchema, int $id): ?array
+    {
+        if ($id <= 0 || empty($relationSchema['table'])) {
+            return null;
+        }
+        require_once __DIR__ . '/Database.php';
+        $pdo = Database::getInstance()->getConnection();
+        $conditions = ['id = :id'];
+        if (isset($relationSchema['fields']['is_deleted'])) {
+            $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        $sql = 'SELECT * FROM `' . $relationSchema['table'] . '` WHERE ' . implode(' AND ', $conditions) . ' LIMIT 1';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    protected static function buildDetailPanelScript(array $panels, string $offcanvasId = ''): string
+    {
+        if (empty($panels)) {
+            return '';
+        }
+        $payload = array_map(static function (array $panel) {
+            return [
+                'fieldId' => $panel['field_id'],
+                'panelId' => $panel['panel_id'],
+                'requestUrl' => $panel['request_url'],
+                'fields' => $panel['fields'],
+            ];
+        }, $panels);
+        $configJson = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $offcanvasJson = json_encode($offcanvasId, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return <<<HTML
+<script>
+(function() {
+    const panels = $configJson;
+    const offcanvasId = $offcanvasJson;
+    if (!panels.length) {
+        return;
+    }
+    const nextFrame = (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function')
+        ? window.requestAnimationFrame.bind(window)
+        : function(callback) {
+            return window.setTimeout(callback, 16);
+        };
+    const ensureOffcanvasVisible = () => {
+        if (!offcanvasId) {
+            return;
+        }
+        const canvasEl = document.getElementById(offcanvasId);
+        if (!canvasEl) {
+            return;
+        }
+        if (typeof bootstrap !== 'undefined' && bootstrap.Offcanvas) {
+            const instance = bootstrap.Offcanvas.getOrCreateInstance(canvasEl);
+            instance.show();
+        } else {
+            canvasEl.classList.add('show');
+            canvasEl.classList.add('offcanvas-end');
+            canvasEl.style.visibility = 'visible';
+            canvasEl.style.position = 'fixed';
+            canvasEl.style.top = '0';
+            canvasEl.style.right = '0';
+            canvasEl.style.height = '100vh';
+        }
+    };
+    const escapeHtml = (value) => {
+        return String(value || '').replace(/[&<>"']/g, function(char) {
+            switch (char) {
+                case '&': return '&amp;';
+                case '<': return '&lt;';
+                case '>': return '&gt;';
+                case '"': return '&quot;';
+                case "'": return '&#39;';
+                default: return char;
+            }
+        });
+    };
+    const formatValue = (value) => {
+        if (value === null || value === undefined || value === '') {
+            return '<span class="text-muted">Not provided</span>';
+        }
+        if (Array.isArray(value)) {
+            value = value.filter(Boolean).join(', ');
+        }
+        return escapeHtml(String(value)).replace(/\n/g, '<br>');
+    };
+    panels.forEach(function(panel) {
+        const control = document.getElementById(panel.fieldId);
+        const card = document.getElementById(panel.panelId);
+        if (!control || !card) {
+            return;
+        }
+        if (control.dataset.detailPanelInit === '1') {
+            return;
+        }
+        control.dataset.detailPanelInit = '1';
+        const body = card.querySelector('[data-detail-body]');
+        const empty = card.querySelector('[data-detail-empty]');
+        const error = card.querySelector('[data-detail-error]');
+        const loading = card.querySelector('[data-detail-loading]');
+        const setState = (state) => {
+            if (loading) {
+                loading.classList.toggle('d-none', state !== 'loading');
+            }
+            if (error) {
+                error.classList.toggle('d-none', state !== 'error');
+            }
+            if (body) {
+                body.classList.toggle('d-none', state !== 'ready');
+            }
+            if (empty) {
+                empty.classList.toggle('d-none', state !== 'empty');
+            }
+        };
+        const renderRecord = (record) => {
+            if (!body || !record) {
+                return;
+            }
+            let markup = '';
+            panel.fields.forEach(function(meta) {
+                const label = escapeHtml(meta.label || meta.field);
+                const raw = record[meta.field];
+                markup += '<div class="mb-3"><div class="text-muted text-uppercase fs-xxs">' + label + '</div><div class="fw-semibold">' + formatValue(raw) + '</div></div>';
+            });
+            body.innerHTML = markup;
+        };
+        const showError = (message) => {
+            if (error) {
+                error.textContent = message || 'Unable to load details.';
+            }
+            setState('error');
+        };
+        const showRecord = (record) => {
+            if (!record) {
+                setState('empty');
+                return;
+            }
+            renderRecord(record);
+            setState('ready');
+            ensureOffcanvasVisible();
+        };
+        let lastObservedValue = control.value;
+        let lastHandledValue = null;
+        const handleChange = () => {
+            const rawValue = control.value;
+            const normalizedValue = rawValue === null || rawValue === undefined ? '' : String(rawValue).trim();
+            if (normalizedValue === lastHandledValue) {
+                return;
+            }
+            lastHandledValue = normalizedValue;
+            const recordId = parseInt(normalizedValue, 10);
+            if (!recordId) {
+                setState('empty');
+                return;
+            }
+            setState('loading');
+            ensureOffcanvasVisible();
+            fetch(panel.requestUrl + '&id=' + encodeURIComponent(recordId), { headers: { 'Accept': 'application/json' } })
+                .then((resp) => resp.ok ? resp.json() : Promise.reject())
+                .then((payload) => {
+                    if (!payload || !payload.success) {
+                        showError(payload && payload.message ? payload.message : 'Unable to load details.');
+                        return;
+                    }
+                    showRecord(payload.record || null);
+                })
+                .catch(() => {
+                    showError('Unable to load details.');
+                });
+        };
+        if (body && body.innerHTML.trim() !== '') {
+            setState('ready');
+        } else {
+            setState('empty');
+        }
+        const scheduleHandle = () => {
+            nextFrame(handleChange);
+        };
+        ['change', 'input'].forEach((evt) => control.addEventListener(evt, scheduleHandle));
+        ['choice', 'addItem', 'removeItem'].forEach((evt) => {
+            control.addEventListener(evt, scheduleHandle);
+        });
+        const monitorProgrammaticChanges = () => {
+            const currentValue = control.value;
+            if (currentValue !== lastObservedValue) {
+                lastObservedValue = currentValue;
+                scheduleHandle();
+            }
+            nextFrame(monitorProgrammaticChanges);
+        };
+        monitorProgrammaticChanges();
+        if (control.value) {
+            handleChange();
+        }
+    });
+    if (offcanvasId) {
+        document.querySelectorAll('[data-detail-offcanvas-toggle="' + offcanvasId.replace(/"/g, '\"') + '"]').forEach(function(btn) {
+            btn.addEventListener('click', function() {
+                ensureOffcanvasVisible();
+            });
+        });
+    }
 })();
 </script>
 HTML;

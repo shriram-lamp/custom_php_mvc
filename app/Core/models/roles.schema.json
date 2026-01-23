@@ -5,6 +5,7 @@
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Role ID" },
     "name": { "type": "varchar", "length": 100, "unique": true, "caption": "Role Name" },
+    "description": { "type": "text", "nullable": true, "caption": "Description" },
     "status": {
       "type": "int",
       "default": 1,

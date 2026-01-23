@@ -113,15 +113,14 @@ class AccountIntegration
     private static function ensureAccountGroup(PDO $db, int $orgId, string $groupCode, string $groupName): int
     {
         $groupCode = $groupCode !== '' ? strtoupper($groupCode) : 'AST';
-        $stmt = $db->prepare('SELECT id FROM account_groups WHERE org_id = :org_id AND code = :code LIMIT 1');
-        $stmt->execute(['org_id' => $orgId, 'code' => $groupCode]);
+        $stmt = $db->prepare('SELECT id FROM account_groups WHERE code = :code LIMIT 1');
+        $stmt->execute(['code' => $groupCode]);
         $id = $stmt->fetchColumn();
         if ($id) {
             return (int)$id;
         }
-        $insert = $db->prepare('INSERT INTO account_groups (org_id, name, code, parent_group_id, tally_group_name, status) VALUES (:org_id, :name, :code, 0, :tally, 1)');
+        $insert = $db->prepare('INSERT INTO account_groups (org_id, name, code, parent_group_id, tally_group_name, status) VALUES (0, :name, :code, 0, :tally, 1)');
         $insert->execute([
-            'org_id' => $orgId,
             'name' => $groupName ?: $groupCode,
             'code' => $groupCode,
             'tally' => $groupName ?: $groupCode,

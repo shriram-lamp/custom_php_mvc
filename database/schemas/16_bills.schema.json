@@ -5,9 +5,63 @@
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Bill ID", "form": false, "list": false },
-    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Company" },
-    "consignee_id": { "type": "int", "relation": "belongsTo", "model": "vendors", "caption": "Consignee" },
-    "buyer_id": { "type": "int", "relation": "belongsTo", "model": "vendors", "caption": "Buyer" },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
+    "vendor_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "vendors",
+      "caption": "Vendor",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Vendor details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    }, "consignee_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "vendors",
+      "caption": "Consignee",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Consignee details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    },
+    "buyer_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "vendors",
+      "caption": "Buyer",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Buyer details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    },
     "bill_no": { "type": "varchar", "length": 100, "caption": "Bill #" },
     "bill_date": { "type": "date", "input": "date", "caption": "Bill Date", "default_today": true },
     "due_date": { "type": "date", "input": "date", "caption": "Due Date", "default_today": true },

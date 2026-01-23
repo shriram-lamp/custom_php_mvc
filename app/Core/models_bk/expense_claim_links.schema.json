@@ -1,0 +1,63 @@
+{
+    "module": "expense_claim_links",
+    "table": "expense_claim_links",
+    "caption": "Expense Claim Links",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "expense_claim_id": {
+            "type": "int",
+            "caption": "Expense Claim Id"
+        },
+        "journal_id": {
+            "type": "int",
+            "caption": "Journal Id"
+        },
+        "employee_id": {
+            "type": "int",
+            "caption": "Employee Id"
+        },
+        "approval_status": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Approval Status"
+        },
+        "reimbursable_amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "caption": "Reimbursable Amount"
+        },
+        "settled_amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "caption": "Settled Amount"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

@@ -69,15 +69,14 @@ class Router {
         }
         }
 
-        $controllerClass = ucfirst($model) . 'Controller';
-        $controllerFile = __DIR__ . '/../Controllers/' . $controllerClass . '.php';
+        [$controllerClass, $controllerFile] = self::resolveControllerPath($model);
 
-        if (file_exists($controllerFile)) {
+        if ($controllerFile && file_exists($controllerFile)) {
             require_once $controllerFile;
             $controller = new $controllerClass();
         } else {
             require_once __DIR__ . '/AutoCrudController.php';
-            $controller = new AutoCrudController(ucfirst($model));
+            $controller = new AutoCrudController($model);
         }
 
         // Map action to method
@@ -170,4 +169,36 @@ class Router {
         header('Location: index.php');
         exit;
     }
+
+    private static function resolveControllerPath(string $model): array
+    {
+        $normalized = str_replace('_', ' ', strtolower($model));
+        $candidates = [];
+        $candidates[] = str_replace(' ', '', ucwords($normalized)) . 'Controller';
+        $candidates[] = ucfirst($model) . 'Controller';
+        $registry = self::controllerRegistry();
+        foreach ($candidates as $candidate) {
+            $key = strtolower($candidate);
+            if (isset($registry[$key])) {
+                return [$registry[$key]['class'], $registry[$key]['path']];
+            }
+        }
+        $fallback = $candidates[0];
+        return [$fallback, __DIR__ . '/../Controllers/' . $fallback . '.php'];
+    }
+
+    private static function controllerRegistry(): array
+    {
+        static $registry = null;
+        if ($registry !== null) {
+            return $registry;
+        }
+        $registry = [];
+        foreach (glob(__DIR__ . '/../Controllers/*Controller.php') as $file) {
+            $class = basename($file, '.php');
+            $registry[strtolower($class)] = ['class' => $class, 'path' => $file];
+        }
+        return $registry;
+    }
+
 }

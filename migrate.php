@@ -151,6 +151,18 @@ function builtinTaxationSchemas(): array {
                     'nullable' => true,
                     'caption' => 'Description',
                 ],
+                'tax_type' => [
+                    'type' => 'varchar',
+                    'length' => 20,
+                    'default' => 'excluded',
+                    'input' => 'select',
+                    'options' => [
+                        ['value' => 'included', 'label' => 'Included'],
+                        ['value' => 'excluded', 'label' => 'Excluded'],
+                        ['value' => 'deduction', 'label' => 'Deduction'],
+                    ],
+                    'caption' => 'Tax Type',
+                ],
                 'status' => [
                     'type' => 'int',
                     'default' => 1,

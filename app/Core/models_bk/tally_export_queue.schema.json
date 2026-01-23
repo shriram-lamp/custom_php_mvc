@@ -1,0 +1,56 @@
+{
+    "module": "tally_export_queue",
+    "table": "tally_export_queue",
+    "caption": "Tally Export Queue",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "journal_id": {
+            "type": "int",
+            "caption": "Journal Id"
+        },
+        "export_status": {
+            "type": "varchar",
+            "length": 30,
+            "caption": "Export Status"
+        },
+        "export_file": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Export File"
+        },
+        "attempts": {
+            "type": "int",
+            "default": 0,
+            "caption": "Attempts"
+        },
+        "last_error": {
+            "type": "text",
+            "caption": "Last Error"
+        },
+        "exported_at": {
+            "type": "datetime",
+            "caption": "Exported At"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

@@ -1,0 +1,61 @@
+{
+    "module": "payment_links",
+    "table": "payment_links",
+    "caption": "Payment Links",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "payment_id": {
+            "type": "int",
+            "caption": "Payment Id"
+        },
+        "journal_id": {
+            "type": "int",
+            "caption": "Journal Id"
+        },
+        "instrument_no": {
+            "type": "varchar",
+            "length": 100,
+            "caption": "Instrument No"
+        },
+        "bank_account_id": {
+            "type": "int",
+            "caption": "Bank Account Id"
+        },
+        "payment_date": {
+            "type": "datetime",
+            "caption": "Payment Date"
+        },
+        "amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "caption": "Amount"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

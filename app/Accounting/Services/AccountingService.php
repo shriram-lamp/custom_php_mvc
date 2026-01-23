@@ -5,8 +5,6 @@ require_once __DIR__ . '/../Repositories/VoucherRepository.php';
 require_once __DIR__ . '/../Repositories/JournalRepository.php';
 require_once __DIR__ . '/../../Core/Database.php';
 
-use Throwable;
-
 class AccountingService
 {
     private VoucherTypeRepository $voucherTypes;
@@ -22,28 +20,28 @@ class AccountingService
         $this->db = Database::getInstance()->getConnection();
     }
 
-    public function listVoucherTypes(int $orgId): array
+    public function listVoucherTypes(): array
     {
-        return $this->voucherTypes->all($orgId);
+        return $this->voucherTypes->all();
     }
 
-    public function saveVoucherType(int $orgId, array $payload): array
+    public function saveVoucherType(array $payload): array
     {
         $data = $this->validateVoucherTypePayload($payload);
         $data['user_id'] = $payload['user_id'] ?? null;
 
         if (!empty($payload['id'])) {
-            $existing = $this->voucherTypes->find((int)$payload['id'], $orgId);
+            $existing = $this->voucherTypes->find((int)$payload['id']);
             if (!$existing) {
                 throw new InvalidArgumentException('Voucher type not found.');
             }
-            $this->voucherTypes->update((int)$payload['id'], $orgId, $data);
+            $this->voucherTypes->update((int)$payload['id'], $data);
             $id = (int)$payload['id'];
         } else {
-            $id = $this->voucherTypes->create($orgId, $data);
+            $id = $this->voucherTypes->create($data);
         }
 
-        $record = $this->voucherTypes->find($id, $orgId);
+        $record = $this->voucherTypes->find($id);
         return $record ?? [];
     }
 
@@ -70,7 +68,7 @@ class AccountingService
     public function createVoucher(int $orgId, array $payload): array
     {
         $voucherTypeId = (int)($payload['voucher_type_id'] ?? 0);
-        $voucherType = $this->voucherTypes->find($voucherTypeId, $orgId);
+        $voucherType = $this->voucherTypes->find($voucherTypeId);
         if (!$voucherType) {
             throw new InvalidArgumentException('Invalid voucher type.');
         }

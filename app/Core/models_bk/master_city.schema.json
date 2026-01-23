@@ -1,0 +1,43 @@
+{
+  "module": "master_city",
+  "table": "master_city",
+  "caption": "Cities",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "City ID" },
+    "name": { "type": "string", "length": 100, "unique": true, "caption": "City Name" },
+    "state": { "type": "string", "length": 100, "caption": "State Name" },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Active" },
+        { "value": 0, "label": "Inactive" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted"
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created"
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated"
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By" },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By" }
+  }
+}

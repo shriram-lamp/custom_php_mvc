@@ -48,10 +48,11 @@ class TaxEngine
         }
         $masters = self::loadTaxMasters();
         $rates = self::loadTaxRates();
+        $rateIndex = self::indexRatesById($rates);
         if (empty($masters) || empty($rates)) {
             return '<div class="col-12"><div class="alert alert-warning">Configure tax masters and rates to enable tax calculation.</div></div>';
         }
-        $rows = self::resolveInitialRows($schema, $config, $data, $rates);
+        $rows = self::resolveInitialRows($schema, $config, $data, $rateIndex);
         $modeSingle = $config['mode'] === 'single';
         $blockId = $formId . '_taxBlock';
         $taxableFieldId = $options['taxableFieldId'] ?? '';
@@ -66,6 +67,7 @@ class TaxEngine
         $ratesForClient = array_values(array_map(function ($row) use ($masters) {
             $row['label'] = $row['rate_label'] . ' (' . ($row['tax_rate'] + 0) . '%)';
             $row['tax_name'] = $masters[$row['tax_master_id']] ?? '';
+            $row['tax_type'] = self::normalizeTaxType($row['tax_type'] ?? null);
             return $row;
         }, $rates));
         $dataAttrs = [
@@ -108,11 +110,11 @@ class TaxEngine
             $rows[] = [];
         }
         foreach ($rows as $index => $row) {
-            $html .= self::renderRowHtml((string) $index, $row, $masters, $rates, $config, $modeSingle);
+            $html .= self::renderRowHtml((string) $index, $row, $masters, $rates, $rateIndex, $config, $modeSingle);
         }
         $html .= '</tbody></table></div>';
         $html .= '<template data-tax-row-template>';
-        $html .= self::renderRowHtml('__INDEX__', [], $masters, $rates, $config, $modeSingle);
+        $html .= self::renderRowHtml('__INDEX__', [], $masters, $rates, $rateIndex, $config, $modeSingle);
         $html .= '</template>';
         $html .= '<div class="row g-3 mt-3">';
         $html .= '<div class="col-md-4"><div class="p-3 bg-light rounded-3">Taxable Amount<br><strong data-tax-summary="base">0.00</strong></div></div>';
@@ -124,18 +126,31 @@ class TaxEngine
         return $html;
     }
 
-    protected static function renderRowHtml($index, array $row, array $masters, array $rates, array $config, bool $modeSingle): string
+    protected static function indexRatesById(array $rates): array
+    {
+        $index = [];
+        foreach ($rates as $rate) {
+            if (!isset($rate['id'])) {
+                continue;
+            }
+            $index[(int) $rate['id']] = $rate;
+        }
+        return $index;
+    }
+
+    protected static function renderRowHtml($index, array $row, array $masters, array $rates, array $rateIndex, array $config, bool $modeSingle): string
     {
         $fieldPrefix = 'tax_lines[' . $index . ']';
         $taxMasterId = (int) ($row['tax_master_id'] ?? 0);
         $taxRateId = (int) ($row['tax_rate_id'] ?? 0);
+        $taxType = self::normalizeTaxType($row['tax_type'] ?? ($rateIndex[$taxRateId]['tax_type'] ?? null));
         $taxableAmount = self::formatNumber($row['taxable_amount'] ?? '', $config['scale']);
         $percent = self::formatNumber($row['tax_percent'] ?? '', $config['percent_scale']);
         $taxAmount = self::formatNumber($row['tax_amount'] ?? '', $config['scale']);
         $allowRemove = !$modeSingle;
-        $html = '<tr data-tax-row>';
+        $html = '<tr data-tax-row data-tax-type="' . htmlspecialchars($taxType, ENT_QUOTES) . '">';
         $html .= '<td>' . self::buildMasterSelect($fieldPrefix . '[tax_master_id]', $masters, $taxMasterId) . '</td>';
-        $html .= '<td>' . self::buildRateSelect($fieldPrefix . '[tax_rate_id]', $rates, $masters, $taxRateId) . '</td>';
+        $html .= '<td>' . self::buildRateSelect($fieldPrefix . '[tax_rate_id]', $rates, $masters, $taxRateId) . '<div class="form-text text-muted" data-tax-type-label>' . htmlspecialchars(self::formatTaxTypeLabel($taxType), ENT_QUOTES) . '</div></td>';
         $html .= '<td><input type="number" step="0.01" class="form-control" name="' . htmlspecialchars($fieldPrefix . '[taxable_amount]', ENT_QUOTES) . '" value="' . htmlspecialchars($taxableAmount, ENT_QUOTES) . '" data-taxable-input data-taxable-auto="true"></td>';
         $html .= '<td><input type="number" step="0.0001" class="form-control" name="' . htmlspecialchars($fieldPrefix . '[tax_percent]', ENT_QUOTES) . '" value="' . htmlspecialchars($percent, ENT_QUOTES) . '" data-tax-percent readonly></td>';
         $html .= '<td><input type="number" step="0.01" class="form-control" name="' . htmlspecialchars($fieldPrefix . '[tax_amount]', ENT_QUOTES) . '" value="' . htmlspecialchars($taxAmount, ENT_QUOTES) . '" data-tax-amount readonly></td>';
@@ -173,12 +188,34 @@ class TaxEngine
             $html .= '<optgroup label="' . htmlspecialchars($label, ENT_QUOTES) . '">';
             foreach ($items as $rate) {
                 $sel = ($selected === (int) $rate['id']) ? ' selected' : '';
-                $html .= '<option value="' . htmlspecialchars((string) $rate['id'], ENT_QUOTES) . '" data-master="' . htmlspecialchars((string) $rate['tax_master_id'], ENT_QUOTES) . '" data-percent="' . htmlspecialchars((string) $rate['tax_rate'], ENT_QUOTES) . '"' . $sel . '>' . htmlspecialchars($rate['rate_label'] . ' (' . ($rate['tax_rate'] + 0) . '%)') . '</option>';
+                $typeAttr = self::normalizeTaxType($rate['tax_type'] ?? null);
+                $html .= '<option value="' . htmlspecialchars((string) $rate['id'], ENT_QUOTES) . '" data-master="' . htmlspecialchars((string) $rate['tax_master_id'], ENT_QUOTES) . '" data-percent="' . htmlspecialchars((string) $rate['tax_rate'], ENT_QUOTES) . '" data-type="' . htmlspecialchars($typeAttr, ENT_QUOTES) . '"' . $sel . '>' . htmlspecialchars($rate['rate_label'] . ' (' . ($rate['tax_rate'] + 0) . '%)') . '</option>';
             }
             $html .= '</optgroup>';
         }
         $html .= '</select>';
         return $html;
+    }
+
+    protected static function formatTaxTypeLabel(string $type): string
+    {
+        switch ($type) {
+            case 'included':
+                return 'Included';
+            case 'deduction':
+                return 'Deduction';
+            default:
+                return 'Excluded';
+        }
+    }
+
+    public static function normalizeTaxType($value): string
+    {
+        if (!is_string($value)) {
+            $value = '';
+        }
+        $normalized = strtolower(trim((string) $value));
+        return in_array($normalized, ['included', 'deduction'], true) ? $normalized : 'excluded';
     }
 
     protected static function buildClientScript(string $blockId, bool $modeSingle): string
@@ -191,222 +228,256 @@ class TaxEngine
         const block=document.getElementById('$blockIdEsc');
         if(!block||block.dataset.taxReady){return;}
         block.dataset.taxReady='1';
-    const config=JSON.parse(block.getAttribute('data-tax-config')||'{}');
-    const rates=JSON.parse(block.getAttribute('data-tax-rates')||'[]');
-    const rateMap={};
-    rates.forEach(function(rate){rateMap[String(rate.id)]=rate;});
-    const tbody=block.querySelector('[data-tax-rows]');
-    const template=block.querySelector('template[data-tax-row-template]');
-    const addBtn=block.querySelector('[data-tax-add]');
-    const summary={
-        base:block.querySelector('[data-tax-summary="base"]'),
-        tax:block.querySelector('[data-tax-summary="tax"]'),
-        grand:block.querySelector('[data-tax-summary="grand"]')
-    };
-    const taxableFieldId=block.getAttribute('data-taxable-field');
-    const totalFieldId=block.getAttribute('data-tax-total-field');
-    const taxFieldId=block.getAttribute('data-tax-tax-field');
-    const baseInput=taxableFieldId?document.getElementById(taxableFieldId):null;
-    const totalInput=totalFieldId?document.getElementById(totalFieldId):null;
-    const taxInput=taxFieldId?document.getElementById(taxFieldId):null;
-    if(totalInput){totalInput.readOnly=true;}
-    if(taxInput){taxInput.readOnly=true;}
-    let nextIndex=parseInt(block.getAttribute('data-next-index')||'0',10)||0;
+        const config=JSON.parse(block.getAttribute('data-tax-config')||'{}');
+        const rates=JSON.parse(block.getAttribute('data-tax-rates')||'[]');
+        const rateMap={};
+        rates.forEach(function(rate){rateMap[String(rate.id)]=rate;});
+        const tbody=block.querySelector('[data-tax-rows]');
+        const template=block.querySelector('template[data-tax-row-template]');
+        const addBtn=block.querySelector('[data-tax-add]');
+        const summary={
+            base:block.querySelector('[data-tax-summary="base"]'),
+            tax:block.querySelector('[data-tax-summary="tax"]'),
+            grand:block.querySelector('[data-tax-summary="grand"]')
+        };
+        const taxableFieldId=block.getAttribute('data-taxable-field');
+        const totalFieldId=block.getAttribute('data-tax-total-field');
+        const taxFieldId=block.getAttribute('data-tax-tax-field');
+        const baseInput=taxableFieldId?document.getElementById(taxableFieldId):null;
+        const totalInput=totalFieldId?document.getElementById(totalFieldId):null;
+        const taxInput=taxFieldId?document.getElementById(taxFieldId):null;
+        if(totalInput){totalInput.readOnly=true;}
+        if(taxInput){taxInput.readOnly=true;}
+        let nextIndex=parseInt(block.getAttribute('data-next-index')||'0',10)||0;
 
-    function formatAmount(value,precision){
-        const num=Number(value);
-        return (isFinite(num)?num:0).toFixed(Math.max(0,precision||0));
-    }
+        function formatAmount(value,precision){
+            const num=Number(value);
+            return (isFinite(num)?num:0).toFixed(Math.max(0,precision||0));
+        }
 
-    function getBaseAmount(){
-        if(!baseInput){return 0;}
-        const value=parseFloat(baseInput.value);
-        return isFinite(value)?value:0;
-    }
+        function normalizeType(value){
+            if(!value){return 'excluded';}
+            const normalized=String(value).toLowerCase();
+            return normalized==='included'||normalized==='deduction'?normalized:'excluded';
+        }
 
-    function getBaseFormatted(){
-        return formatAmount(getBaseAmount(),config.scale||2);
-    }
-
-    function syncRowsToBase(force){
-        if(!baseInput){return;}
-        const formattedBase=getBaseFormatted();
-        tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
-            const taxable=row.querySelector('[data-taxable-input][data-taxable-auto]');
-            if(!taxable){return;}
-            if(!force){
-                const current=parseFloat(taxable.value);
-                if(isFinite(current) && Math.abs(current) > 0){
-                    return;
-                }
+        function formatTypeLabel(type){
+            switch(type){
+                case 'included':return 'Included';
+                case 'deduction':return 'Deduction';
+                default:return 'Excluded';
             }
-            taxable.value=formattedBase;
-            recalcRow(row);
-        });
-        updateSummary();
-    }
+        }
 
-    function applyBaseToRow(row){
-        if(!row||!baseInput){
+        function setRowType(row,type){
+            if(!row){return;}
+            const normalized=normalizeType(type);
+            row.dataset.taxType=normalized;
+            const label=row.querySelector('[data-tax-type-label]');
+            if(label){label.textContent=formatTypeLabel(normalized);}
+        }
+
+        function getBaseAmount(){
+            if(!baseInput){return 0;}
+            const value=parseFloat(baseInput.value);
+            return isFinite(value)?value:0;
+        }
+
+        function getBaseFormatted(){
+            return formatAmount(getBaseAmount(),config.scale||2);
+        }
+
+        function syncRowsToBase(force){
+            if(!baseInput){return;}
+            const formattedBase=getBaseFormatted();
+            tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
+                const taxable=row.querySelector('[data-taxable-input][data-taxable-auto]');
+                if(!taxable){return;}
+                if(!force){
+                    const current=parseFloat(taxable.value);
+                    if(isFinite(current)&&Math.abs(current)>0){
+                        return;
+                    }
+                }
+                taxable.value=formattedBase;
+                recalcRow(row);
+            });
+            updateSummary();
+        }
+
+        function applyBaseToRow(row){
+            if(!row||!baseInput){
+                recalcRow(row);
+                updateSummary();
+                return;
+            }
+            const taxable=row.querySelector('[data-taxable-input][data-taxable-auto]');
+            if(taxable){
+                taxable.value=getBaseFormatted();
+            }
             recalcRow(row);
             updateSummary();
-            return;
         }
-        const taxable=row.querySelector('[data-taxable-input][data-taxable-auto]');
-        if(taxable){
-            taxable.value=getBaseFormatted();
+
+        function updateSummary(){
+            const base=getBaseAmount();
+            let taxAbsolute=0;
+            let taxEffect=0;
+            tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
+                const amountInput=row.querySelector('[data-tax-amount]');
+                const amount=parseFloat(amountInput&&amountInput.value||'0');
+                if(!isFinite(amount)){return;}
+                const type=normalizeType(row.dataset.taxType);
+                taxAbsolute+=Math.abs(amount);
+                if(type==='deduction'){
+                    taxEffect-=amount;
+                }else if(type==='included'){
+                    return;
+                }else{
+                    taxEffect+=amount;
+                }
+            });
+            const grand=base+taxEffect;
+            if(summary.base){summary.base.textContent=formatAmount(base,config.scale||2);}
+            if(summary.tax){summary.tax.textContent=formatAmount(taxAbsolute,config.scale||2);}
+            if(summary.grand){summary.grand.textContent=formatAmount(grand,config.scale||2);}
+            if(totalInput){totalInput.value=formatAmount(grand,config.scale||2);}
+            if(taxInput){taxInput.value=formatAmount(taxAbsolute,config.scale||2);}
         }
-        recalcRow(row);
-        updateSummary();
-    }
 
-    function updateSummary(){
-        const base=getBaseAmount();
-        let totalTax=0;
-        tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
-            const amountInput=row.querySelector('[data-tax-amount]');
-            const amount=parseFloat(amountInput&&amountInput.value||'0');
-            if(isFinite(amount)){totalTax+=amount;}
-        });
-        if(summary.base){summary.base.textContent=formatAmount(base,config.scale||2);}
-        if(summary.tax){summary.tax.textContent=formatAmount(totalTax,config.scale||2);}
-        if(summary.grand){summary.grand.textContent=formatAmount(base+totalTax,config.scale||2);}
-        if(totalInput){totalInput.value=formatAmount(base+totalTax,config.scale||2);}
-        if(taxInput){taxInput.value=formatAmount(totalTax,config.scale||2);}
-    }
-
-    function filterRates(select,masterId){
-        if(!select){return;}
-        const targetId=masterId?String(masterId):'';
-        let firstVisible='';
-        Array.from(select.options).forEach(function(option){
-            if(!option.value){option.hidden=false;return;}
-            const matches=!targetId||option.getAttribute('data-master')===targetId;
-            option.hidden=!matches;
-            if(matches&& !firstVisible){firstVisible=option.value;}
-        });
-        if(targetId){
-            const currentOption=select.options[select.selectedIndex];
-            if(!currentOption||currentOption.hidden){
-                select.value=firstVisible;
+        function filterRates(select,masterId){
+            if(!select){return;}
+            const targetId=masterId?String(masterId):'';
+            let firstVisible='';
+            Array.from(select.options).forEach(function(option){
+                if(!option.value){option.hidden=false;return;}
+                const matches=!targetId||option.getAttribute('data-master')===targetId;
+                option.hidden=!matches;
+                if(matches&&!firstVisible){firstVisible=option.value;}
+            });
+            if(targetId){
+                const currentOption=select.options[select.selectedIndex];
+                if(!currentOption||currentOption.hidden){
+                    select.value=firstVisible;
+                }
             }
         }
-    }
 
-    function recalcRow(row){
-        if(!row){return;}
-        const rateSelect=row.querySelector('[data-tax-rate]');
-        const percentInput=row.querySelector('[data-tax-percent]');
-        const amountInput=row.querySelector('[data-tax-amount]');
-        const taxableInput=row.querySelector('[data-taxable-input]');
-        const rateId=rateSelect?rateSelect.value:'';
-        const rate=rateMap[String(rateId)]||null;
-        const percent=rate?Number(rate.tax_rate):parseFloat(percentInput&&percentInput.value||'0');
-        if(percentInput){percentInput.value=formatAmount(percent,config.percentScale||2);}        
-        const taxable=taxableInput?Number(taxableInput.value||0):0;
-        const amount=(taxable*percent)/100;
-        if(amountInput){amountInput.value=formatAmount(amount,config.scale||2);}
-    }
+        function recalcRow(row){
+            if(!row){return;}
+            const rateSelect=row.querySelector('[data-tax-rate]');
+            const percentInput=row.querySelector('[data-tax-percent]');
+            const amountInput=row.querySelector('[data-tax-amount]');
+            const taxableInput=row.querySelector('[data-taxable-input]');
+            const rateId=rateSelect?rateSelect.value:'';
+            const rate=rateMap[String(rateId)]||null;
+            const percent=rate?Number(rate.tax_rate):parseFloat(percentInput&&percentInput.value||'0');
+            if(percentInput){percentInput.value=formatAmount(percent,config.percentScale||2);}
+            const taxable=taxableInput?Number(taxableInput.value||0):0;
+            const amount=(taxable*percent)/100;
+            if(amountInput){amountInput.value=formatAmount(amount,config.scale||2);}
+            setRowType(row,rate?rate.tax_type:row.dataset.taxType);
+        }
 
-    function recalcAll(){
+        function recalcAll(){
+            tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
+                recalcRow(row);
+            });
+            updateSummary();
+        }
+
+        function toggleAddState(){
+            if(!addBtn){return;}
+            if(!config.maxRows){addBtn.disabled=false;return;}
+            const count=tbody.querySelectorAll('[data-tax-row]').length;
+            addBtn.disabled=count>=config.maxRows;
+        }
+
+        function addRow(){
+            if(!template||!tbody){return;}
+            if(addBtn&&addBtn.disabled){return;}
+            const wrapper=document.createElement('tbody');
+            wrapper.innerHTML=template.innerHTML.replace(/__INDEX__/g,nextIndex++);
+            const row=wrapper.querySelector('[data-tax-row]');
+            if(!row){return;}
+            tbody.appendChild(row);
+            const master=row.querySelector('[data-tax-master]');
+            if(master){filterRates(row.querySelector('[data-tax-rate]'),master.value);}
+            if(baseInput){
+                applyBaseToRow(row);
+            }else{
+                recalcRow(row);
+                updateSummary();
+            }
+            toggleAddState();
+        }
+
+        function removeRow(button){
+            if(!button){return;}
+            const row=button.closest('[data-tax-row]');
+            if(row){
+                row.remove();
+                toggleAddState();
+                updateSummary();
+            }
+        }
+
+        block.addEventListener('click',function(event){
+            const removeBtn=event.target.closest('[data-tax-remove]');
+            if(removeBtn){
+                event.preventDefault();
+                removeRow(removeBtn);
+            }
+        });
+
+        block.addEventListener('change',function(event){
+            const target=event.target;
+            if(target.matches('[data-tax-master]')){
+                const row=target.closest('[data-tax-row]');
+                const rateSelect=row?row.querySelector('[data-tax-rate]'):null;
+                filterRates(rateSelect,target.value);
+                recalcRow(row);
+                updateSummary();
+            }
+            if(target.matches('[data-tax-rate]')){
+                recalcRow(target.closest('[data-tax-row]'));
+                updateSummary();
+            }
+        });
+
+        block.addEventListener('input',function(event){
+            const target=event.target;
+            if(target.matches('[data-taxable-input]')){
+                recalcRow(target.closest('[data-tax-row]'));
+                updateSummary();
+            }
+        });
+
+        if(addBtn){
+            addBtn.addEventListener('click',function(){
+                addRow();
+            });
+        }
+
+        if(baseInput){
+            baseInput.addEventListener('input',function(){
+                syncRowsToBase(true);
+            });
+        }
+
         tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
+            const master=row.querySelector('[data-tax-master]');
+            if(master){
+                filterRates(row.querySelector('[data-tax-rate]'),master.value);
+            }
             recalcRow(row);
         });
-        updateSummary();
-    }
-
-    function toggleAddState(){
-        if(!addBtn){return;}
-        if(!config.maxRows){addBtn.disabled=false;return;}
-        const count=tbody.querySelectorAll('[data-tax-row]').length;
-        addBtn.disabled=count>=config.maxRows;
-    }
-
-    function addRow(){
-        if(!template||!tbody){return;}
-        if(addBtn&&addBtn.disabled){return;}
-        const wrapper=document.createElement('tbody');
-        wrapper.innerHTML=template.innerHTML.replace(/__INDEX__/g,nextIndex++);
-        const row=wrapper.querySelector('[data-tax-row]');
-        if(!row){return;}
-        tbody.appendChild(row);
-        const master=row.querySelector('[data-tax-master]');
-        if(master){filterRates(row.querySelector('[data-tax-rate]'),master.value);}
         if(baseInput){
-            applyBaseToRow(row);
-        } else {
-            recalcRow(row);
+            syncRowsToBase(false);
+        }else{
             updateSummary();
         }
         toggleAddState();
-    }
-
-    function removeRow(button){
-        if(!button){return;}
-        const row=button.closest('[data-tax-row]');
-        if(row){
-            row.remove();
-            toggleAddState();
-            updateSummary();
-        }
-    }
-
-    block.addEventListener('click',function(event){
-        const removeBtn=event.target.closest('[data-tax-remove]');
-        if(removeBtn){
-            event.preventDefault();
-            removeRow(removeBtn);
-        }
-    });
-
-    block.addEventListener('change',function(event){
-        const target=event.target;
-        if(target.matches('[data-tax-master]')){
-            const row=target.closest('[data-tax-row]');
-            const rateSelect=row?row.querySelector('[data-tax-rate]'):null;
-            filterRates(rateSelect,target.value);
-            recalcRow(row);
-            updateSummary();
-        }
-        if(target.matches('[data-tax-rate]')){
-            recalcRow(target.closest('[data-tax-row]'));
-            updateSummary();
-        }
-    });
-
-    block.addEventListener('input',function(event){
-        const target=event.target;
-        if(target.matches('[data-taxable-input]')){
-            recalcRow(target.closest('[data-tax-row]'));
-            updateSummary();
-        }
-    });
-
-    if(addBtn){
-        addBtn.addEventListener('click',function(){
-            addRow();
-        });
-    }
-
-    if(baseInput){
-        baseInput.addEventListener('input',function(){
-            syncRowsToBase(true);
-        });
-    }
-
-    tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
-        const master=row.querySelector('[data-tax-master]');
-        if(master){
-            filterRates(row.querySelector('[data-tax-rate]'),master.value);
-        }
-        recalcRow(row);
-    });
-    if(baseInput){
-        syncRowsToBase(false);
-    } else {
-        updateSummary();
-    }
-    toggleAddState();
     }
     if(document.readyState==='loading'){
         document.addEventListener('DOMContentLoaded',init,{once:true});
@@ -418,19 +489,21 @@ class TaxEngine
 HTML;
     }
 
-    protected static function resolveInitialRows(array $schema, array $config, array $data, array $rates): array
+    protected static function resolveInitialRows(array $schema, array $config, array $data, array $rateIndex): array
     {
         $rows = [];
         $parentId = isset($data['id']) ? (int) $data['id'] : null;
         if ($parentId) {
             $rows = self::fetchLines($schema, $parentId);
+            foreach ($rows as &$row) {
+                $rateId = (int) ($row['tax_rate_id'] ?? 0);
+                $existingType = $row['tax_type'] ?? null;
+                $row['tax_type'] = self::normalizeTaxType($existingType ?? ($rateIndex[$rateId]['tax_type'] ?? null));
+            }
+            unset($row);
         }
         if (empty($rows) && !empty($config['default_rates'])) {
             $baseAmount = $data[$config['taxable_field']] ?? '';
-            $rateIndex = [];
-            foreach ($rates as $rate) {
-                $rateIndex[(int) $rate['id']] = $rate;
-            }
             foreach ($config['default_rates'] as $entry) {
                 $rateId = 0;
                 $masterId = 0;
@@ -452,6 +525,7 @@ HTML;
                     'tax_rate_id' => $rateId,
                     'tax_percent' => $rateRow['tax_rate'],
                     'taxable_amount' => $baseAmount,
+                    'tax_type' => self::normalizeTaxType($rateRow['tax_type'] ?? null),
                 ];
             }
         }
@@ -466,10 +540,17 @@ HTML;
         $pdo = Database::getInstance()->getConnection();
         $table = self::TABLE;
         $context = self::contextTable($schema);
-        $sql = 'SELECT * FROM `' . $table . '` WHERE context_table = :context AND context_id = :id AND (is_deleted = 0 OR is_deleted IS NULL) ORDER BY id';
+        $sql = 'SELECT tl.*, tm.tax_type FROM `' . $table . '` tl '
+            . 'LEFT JOIN tax_master tm ON tm.id = tl.tax_master_id '
+            . 'WHERE tl.context_table = :context AND tl.context_id = :id AND (tl.is_deleted = 0 OR tl.is_deleted IS NULL) ORDER BY tl.id';
         $stmt = $pdo->prepare($sql);
         $stmt->execute(['context' => $context, 'id' => $parentId]);
-        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        foreach ($rows as &$row) {
+            $row['tax_type'] = self::normalizeTaxType($row['tax_type'] ?? null);
+        }
+        unset($row);
+        return $rows;
     }
 
     public static function prepareRequest(array $schema, array $request): ?array
@@ -485,28 +566,36 @@ HTML;
         }
         $lines = self::sanitizeLines($linesRaw, $config, $request, $rateMap);
         $baseAmount = self::toFloat($request[$config['taxable_field']] ?? 0);
-        $taxTotal = 0.0;
+        $taxAbsolute = 0.0;
+        $taxEffect = 0.0;
         $scale = $config['scale'];
         foreach ($lines as &$line) {
             $percent = isset($line['tax_percent']) ? (float) $line['tax_percent'] : 0.0;
             $taxable = self::toFloat($line['taxable_amount'] ?? $baseAmount);
             $line['taxable_amount'] = self::roundAmount($taxable, $scale);
             $line['tax_amount'] = self::roundAmount(($taxable * $percent) / 100, $scale);
-            $taxTotal += $line['tax_amount'];
+            $line['tax_type'] = self::normalizeTaxType($line['tax_type'] ?? null);
+            $taxAbsolute += $line['tax_amount'];
+            if ($line['tax_type'] === 'deduction') {
+                $taxEffect -= $line['tax_amount'];
+            } elseif ($line['tax_type'] !== 'included') {
+                $taxEffect += $line['tax_amount'];
+            }
         }
         unset($line);
-        $grandTotal = self::roundAmount($baseAmount + $taxTotal, $scale);
+        $grandTotal = self::roundAmount($baseAmount + $taxEffect, $scale);
         if (!empty($config['total_field'])) {
             $request[$config['total_field']] = $grandTotal;
         }
         if (!empty($config['tax_total_field'])) {
-            $request[$config['tax_total_field']] = self::roundAmount($taxTotal, $scale);
+            $request[$config['tax_total_field']] = self::roundAmount($taxAbsolute, $scale);
         }
         $request['tax_lines'] = $lines;
         return [
             'data' => $request,
             'lines' => $lines,
-            'tax_total' => $taxTotal,
+            'tax_total' => $taxAbsolute,
+            'tax_effect' => $taxEffect,
             'grand_total' => $grandTotal,
         ];
     }
@@ -531,8 +620,10 @@ HTML;
                 $line['tax_rate_id'] = $rateId;
                 $line['tax_master_id'] = $masterId ?: (int) $rateRow['tax_master_id'];
                 $line['tax_percent'] = $rateRow['tax_rate'];
+                $line['tax_type'] = self::normalizeTaxType($rateRow['tax_type'] ?? null);
             } else {
                 $line['tax_percent'] = self::toFloat($line['tax_percent'] ?? 0);
+                $line['tax_type'] = self::normalizeTaxType($line['tax_type'] ?? null);
             }
             $line['taxable_amount'] = self::toFloat($line['taxable_amount'] ?? ($request[$config['taxable_field']] ?? 0));
             $clean[] = $line;
@@ -625,8 +716,15 @@ HTML;
             return $cache;
         }
         $pdo = Database::getInstance()->getConnection();
-        $sql = 'SELECT id, tax_master_id, rate_label, tax_rate FROM tax_rate_master WHERE (is_deleted = 0 OR is_deleted IS NULL) AND (status = 1 OR status IS NULL) ORDER BY rate_label';
+        $sql = 'SELECT tr.*, tm.tax_type FROM tax_rate_master tr '
+            . 'LEFT JOIN tax_master tm ON tm.id = tr.tax_master_id '
+            . 'WHERE (tr.is_deleted = 0 OR tr.is_deleted IS NULL) AND (tr.status = 1 OR tr.status IS NULL) '
+            . 'ORDER BY tr.rate_label';
         $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as &$row) {
+            $row['tax_type'] = self::normalizeTaxType($row['tax_type'] ?? null);
+        }
+        unset($row);
         return $cache = $rows ?: [];
     }
 

@@ -1,0 +1,50 @@
+{
+    "module": "attachments",
+    "table": "attachments",
+    "caption": "Attachments",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "journal_id": {
+            "type": "int",
+            "caption": "Journal Id"
+        },
+        "file_path": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "File Path"
+        },
+        "file_type": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "File Type"
+        },
+        "original_name": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Original Name"
+        },
+        "file_size": {
+            "type": "int",
+            "caption": "File Size"
+        },
+        "uploaded_by": {
+            "type": "int",
+            "caption": "Uploaded By"
+        },
+        "uploaded_at": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Uploaded At"
+        }
+    }
+}

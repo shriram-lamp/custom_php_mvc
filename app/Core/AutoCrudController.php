@@ -2,6 +2,7 @@
 require_once __DIR__ . '/Controller.php';
 require_once __DIR__ . '/FormBuilder.php';
 require_once __DIR__ . '/../AccessControl/AccessControl.php';
+require_once __DIR__ . '/../Accounting/AccountingModule.php';
 require_once __DIR__ . '/../Accounting/AccountIntegration.php';
 require_once __DIR__ . '/../Accounting/AccountVoucherIntegration.php';
 require_once __DIR__ . '/../Accounting/TaxEngine.php';
@@ -126,6 +127,7 @@ class AutoCrudController extends Controller {
             exit;
         }
         $data = $this->prepareTaxIntegrationRequest($data);
+        $data = $this->mergeUploadedFiles($data);
         $insertData = $this->buildInsertPayload($data);
         if (empty($insertData)) {
             $this->redirectToIndex();
@@ -148,6 +150,9 @@ class AutoCrudController extends Controller {
             $this->syncVoucherIntegration($newId, $this->currentUserId());
             $recordForApproval = $this->fetchRecordById($newId) ?? array_merge($insertData, ['id' => $newId]);
             ApprovalEngine::syncMatrix($this->model->db, $this->schema, $recordForApproval, $this->currentUserId());
+        }
+        if ($newId > 0 && $this->table === 'organisations') {
+            AccountingModule::bootstrapOrganisation($newId);
         }
         if ($this->isQuickCreateRequest()) {
             $this->respondQuickCreateSuccess($newId);
@@ -189,6 +194,7 @@ class AutoCrudController extends Controller {
             return;
         }
         $data = $this->prepareTaxIntegrationRequest($data);
+        $data = $this->mergeUploadedFiles($data, (int) $id);
         $updateData = $this->buildUpdatePayload($data);
         if (empty($updateData)) {
             $this->redirectToIndex();
@@ -455,6 +461,8 @@ class AutoCrudController extends Controller {
         $useModal = $this->shouldUseModalForms();
         $columns = !empty($rows) ? array_keys($rows[0]) : array_keys($this->schema['fields']);
         $columns = $this->filterListingColumns($columns);
+        [$columns, $auditColumns] = $this->splitAuditColumns($columns);
+        $showAuditColumn = !empty($auditColumns);
         $hasStatusField = $this->schemaHasField('status');
         $cardId = 'staticCrudCard_' . md5($modelParam . $tableCaption);
         $createAttrs = $useModal ? ' data-crud-modal="true"' : '';
@@ -490,6 +498,8 @@ class AutoCrudController extends Controller {
             $html .= '</div>';
         } else {
             $relationMaps = $this->buildRelationMappings();
+            $userColumns = array_values(array_intersect(['createdby', 'updatedby'], $auditColumns));
+            $userNameMap = $this->buildUserNameMap($rows, $userColumns);
 
             $html .= '<div class="table-responsive" data-crud-table-wrapper style="overflow-x:auto;overflow-y:visible">';
             $html .= '<table class="table table-borderless table-centered align-middle table-nowrap mb-0">';
@@ -504,6 +514,9 @@ class AutoCrudController extends Controller {
                 $caption = $this->schema['fields'][$col]['caption'] ?? $col;
                 $html .= '<th scope="col">' . htmlspecialchars($caption) . '</th>';
             }
+            if ($showAuditColumn) {
+                $html .= '<th class="text-center" style="width:50px"><i class="bi bi-info-circle"></i></th>';
+            }
             $html .= '</tr></thead><tbody>';
 
             foreach ($rows as $row) {
@@ -515,18 +528,21 @@ class AutoCrudController extends Controller {
                         $relationMeta = $relationMaps[$col];
                         $val = $this->formatRelationValue($relationMeta['type'], $val, $relationMeta['options']);
                     }
-                    $displayValue = is_scalar($val) ? (string)$val : json_encode($val);
+                    if (in_array($col, $userColumns, true)) {
+                        $val = $this->formatUserReference($val, $userNameMap);
+                    }
+                    $displayValue = $this->formatFieldDisplayValue($col, $val);
                     $rowValues[] = $displayValue;
 
-                    if ($col === 'status') {
-                        $isActive = (int) ($row['status'] ?? 0) === 1;
-                        $badgeClass = $isActive ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary';
-                        $badgeText = $isActive ? 'Active' : 'Inactive';
-                        $val = '<span class="badge ' . $badgeClass . '">' . $badgeText . '</span>';
+                    if ($col === 'status' && $this->schemaHasField('status')) {
+                        $cellsHtml .= '<td>' . $this->formatStatusBadge($row['status'] ?? null) . '</td>';
                     } else {
-                        $val = htmlspecialchars((string) $displayValue);
+                        $cellsHtml .= '<td>' . htmlspecialchars($displayValue, ENT_QUOTES) . '</td>';
                     }
-                    $cellsHtml .= '<td>' . $val . '</td>';
+                }
+                $auditTooltip = $showAuditColumn ? $this->buildAuditTooltip($row, $auditColumns, $userNameMap) : '';
+                if ($showAuditColumn && $auditTooltip !== '') {
+                    $rowValues[] = $auditTooltip;
                 }
                 $searchTokens = strtolower(trim(preg_replace('/\s+/', ' ', implode(' ', $rowValues))));
                 $searchAttr = htmlspecialchars($searchTokens, ENT_QUOTES);
@@ -552,6 +568,9 @@ class AutoCrudController extends Controller {
                 $html .= $dropdown;
                 $html .= '</td>';
                 $html .= $cellsHtml;
+                if ($showAuditColumn) {
+                    $html .= '<td class="text-center">' . $this->renderAuditInfoIcon($auditTooltip) . '</td>';
+                }
                 $html .= '</tr>';
             }
 
@@ -573,7 +592,7 @@ class AutoCrudController extends Controller {
         }
 
         if (!empty($rows)) {
-            $html .= '<script>(function(){var card=document.getElementById("' . $cardId . '");if(!card||card.dataset.enhanced){return;}card.dataset.enhanced="1";var searchInput=card.querySelector("[data-crud-search]");var rows=card.querySelectorAll("tbody tr[data-search]");var tableWrap=card.querySelector("[data-crud-table-wrapper]");var emptyState=card.querySelector(".table-noresult");function applyFilter(){if(!rows.length){return;}var term=searchInput?searchInput.value.trim().toLowerCase():"";var visible=0;rows.forEach(function(row){var hay=row.getAttribute("data-search")||"";var match=term===""||hay.indexOf(term)!==-1;row.classList.toggle("d-none",!match);if(match){visible++;}});if(tableWrap){tableWrap.style.display=visible?"":"none";}if(emptyState){emptyState.style.display=visible?"none":"";}}if(searchInput){searchInput.addEventListener("input",applyFilter);}applyFilter();var checkAll=card.querySelector("[data-crud-check-all]");if(checkAll){var childChecks=card.querySelectorAll("[data-crud-check]");checkAll.addEventListener("change",function(){childChecks.forEach(function(cb){cb.checked=checkAll.checked;});});childChecks.forEach(function(cb){cb.addEventListener("change",function(){if(!cb.checked){checkAll.checked=false;}});});}})();</script>';
+            $html .= '<script>(function(){var card=document.getElementById("' . $cardId . '");if(!card||card.dataset.enhanced){return;}card.dataset.enhanced="1";var searchInput=card.querySelector("[data-crud-search]");var rows=card.querySelectorAll("tbody tr[data-search]");var tableWrap=card.querySelector("[data-crud-table-wrapper]");var emptyState=card.querySelector(".table-noresult");function applyFilter(){if(!rows.length){return;}var term=searchInput?searchInput.value.trim().toLowerCase():"";var visible=0;rows.forEach(function(row){var hay=row.getAttribute("data-search")||"";var match=term===""||hay.indexOf(term)!==-1;row.classList.toggle("d-none",!match);if(match){visible++;}});if(tableWrap){tableWrap.style.display=visible?"":"none";}if(emptyState){emptyState.style.display=visible?"none":"";}}if(searchInput){searchInput.addEventListener("input",applyFilter);}applyFilter();var checkAll=card.querySelector("[data-crud-check-all]");if(checkAll){var childChecks=card.querySelectorAll("[data-crud-check]");checkAll.addEventListener("change",function(){childChecks.forEach(function(cb){cb.checked=checkAll.checked;});});childChecks.forEach(function(cb){cb.addEventListener("change",function(){if(!cb.checked){checkAll.checked=false;}});});}if(window.bootstrap){card.querySelectorAll(\'[data-bs-toggle="tooltip"]\').forEach(function(el){new bootstrap.Tooltip(el);});}})();</script>';
         }
 
         return $html;
@@ -587,6 +606,8 @@ class AutoCrudController extends Controller {
         $tableCaption = $this->schema['caption'] ?? ucfirst($modelParam);
         $columns = !empty($rows) ? array_keys($rows[0]) : array_keys($this->schema['fields']);
         $columns = $this->filterListingColumns($columns);
+        [$columns, $auditColumns] = $this->splitAuditColumns($columns);
+        $showAuditColumn = !empty($auditColumns);
         $hasStatusField = $this->schemaHasField('status');
         $isBillsModule = ($this->table === 'bills');
         $showReimbursementFilter = $isBillsModule && $this->schemaHasField('is_reimbursement');
@@ -596,11 +617,8 @@ class AutoCrudController extends Controller {
         $bulkPaymentCount = $isBillsModule ? (int) ($_GET['bulk_payment_count'] ?? 0) : 0;
 
         if (isset($_GET['columns'])) {
-            if (is_array($_GET['columns'])) {
-                $visibleCols = array_values(array_intersect($columns, $_GET['columns']));
-            } else {
-                $visibleCols = explode(',', $_GET['columns']);
-            }
+            $submitted = is_array($_GET['columns']) ? $_GET['columns'] : explode(',', $_GET['columns']);
+            $visibleCols = array_values(array_intersect($columns, $submitted));
         } else {
             $visibleCols = $columns;
         }
@@ -609,11 +627,8 @@ class AutoCrudController extends Controller {
         }
 
         if (isset($_GET['export_columns'])) {
-            if (is_array($_GET['export_columns'])) {
-                $exportCols = array_values(array_intersect($columns, $_GET['export_columns']));
-            } else {
-                $exportCols = explode(',', $_GET['export_columns']);
-            }
+            $submittedExport = is_array($_GET['export_columns']) ? $_GET['export_columns'] : explode(',', $_GET['export_columns']);
+            $exportCols = array_values(array_intersect($columns, $submittedExport));
         } else {
             $exportCols = $columns;
         }
@@ -760,6 +775,9 @@ class AutoCrudController extends Controller {
             $html .= '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>';
             $html .= '</div>';
         }
+        $userColumns = array_values(array_intersect(['createdby', 'updatedby'], $auditColumns));
+        $userNameMap = $this->buildUserNameMap($rows, $userColumns);
+
         if ($totalRows === 0) {
             $html .= '<div class="text-center py-5">';
             $html .= '<div class="avatar-md mx-auto mb-3">';
@@ -785,6 +803,9 @@ class AutoCrudController extends Controller {
                 }
                 $caption = $this->schema['fields'][$col]['caption'] ?? $col;
                 $html .= '<th>' . htmlspecialchars($caption) . '</th>';
+            }
+            if ($showAuditColumn) {
+                $html .= '<th class="text-center" style="width:50px"><i class="bi bi-info-circle"></i></th>';
             }
             $html .= '</tr></thead><tbody>';
             foreach ($rows as $row) {
@@ -821,7 +842,19 @@ class AutoCrudController extends Controller {
                         $relationMeta = $relationMaps[$col];
                         $val = $this->formatRelationValue($relationMeta['type'], $val, $relationMeta['options']);
                     }
-                    $html .= '<td>' . htmlspecialchars((string)$val) . '</td>';
+                    if (in_array($col, $userColumns, true)) {
+                        $val = $this->formatUserReference($val, $userNameMap);
+                    }
+                    $displayValue = $this->formatFieldDisplayValue($col, $val);
+                    if ($col === 'status' && $this->schemaHasField('status')) {
+                        $html .= '<td>' . $this->formatStatusBadge($row['status'] ?? null) . '</td>';
+                    } else {
+                        $html .= '<td>' . htmlspecialchars($displayValue, ENT_QUOTES) . '</td>';
+                    }
+                }
+                if ($showAuditColumn) {
+                    $auditTooltip = $this->buildAuditTooltip($row, $auditColumns, $userNameMap);
+                    $html .= '<td class="text-center">' . $this->renderAuditInfoIcon($auditTooltip) . '</td>';
                 }
                 $html .= '</tr>';
             }
@@ -854,18 +887,93 @@ class AutoCrudController extends Controller {
         }
         $html .= '</div>';
         $html .= '</div>';
+        $html .= '</div>';
+        $html .= '</div>';
 
         $html .= '<script>(function(){var form=document.getElementById("dynamicTableForm");if(form){var perPage=document.getElementById("perPageSelect");if(perPage){perPage.addEventListener("change",function(){form.submit();});}form.querySelectorAll(".column-toggle").forEach(function(cb){cb.addEventListener("change",function(){form.submit();});});}
-    var list=document.getElementById("dynamicCrudList");if(list&& !list.dataset.selectReady){list.dataset.selectReady="1";var master=list.querySelector("[data-crud-check-all]");var children=list.querySelectorAll("[data-crud-check]");if(master){master.addEventListener("change",function(){children.forEach(function(cb){cb.checked=master.checked;try{cb.dispatchEvent(new Event("change",{bubbles:true}));}catch(e){var evt=document.createEvent("Event");evt.initEvent("change",true,true);cb.dispatchEvent(evt);}});});}
-    children.forEach(function(cb){cb.addEventListener("change",function(){if(!cb.checked&&master){master.checked=false;}});});}}
-    )();</script>';
+    var list=document.getElementById("dynamicCrudList");if(list&&!list.dataset.selectReady){list.dataset.selectReady="1";var master=list.querySelector("[data-crud-check-all]");var children=list.querySelectorAll("[data-crud-check]");if(master){master.addEventListener("change",function(){children.forEach(function(cb){cb.checked=master.checked;try{cb.dispatchEvent(new Event("change",{bubbles:true}));}catch(e){var evt=document.createEvent("Event");evt.initEvent("change",true,true);cb.dispatchEvent(evt);}});});}
+    children.forEach(function(cb){cb.addEventListener("change",function(){if(!cb.checked&&master){master.checked=false;}});});if(window.bootstrap){list.querySelectorAll(\'[data-bs-toggle="tooltip"]\').forEach(function(el){new bootstrap.Tooltip(el);});}}})();</script>';
 
         if ($isBillsModule) {
-            $html .= $this->buildBulkPaymentModal($modelParam);
-            $html .= $this->buildBulkPaymentScript();
+            if (method_exists($this, 'buildBulkPaymentModal')) {
+                $html .= $this->buildBulkPaymentModal($modelParam);
+            }
+            if (method_exists($this, 'buildBulkPaymentScript')) {
+                $html .= $this->buildBulkPaymentScript();
+            }
         }
 
         return $html;
+    }
+
+    public function relationDetails(): void
+    {
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!AccessControl::can($this->table, 'show')) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied.']);
+            exit;
+        }
+
+        $field = $_GET['field'] ?? '';
+        $relatedId = (int) ($_GET['id'] ?? 0);
+        if ($field === '' || $relatedId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Invalid request.']);
+            exit;
+        }
+
+        $fieldMeta = $this->schema['fields'][$field] ?? null;
+        if (!$fieldMeta || empty($fieldMeta['model']) || strtolower($fieldMeta['relation'] ?? '') !== 'belongsto') {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Relation not found.']);
+            exit;
+        }
+
+        $panelConfig = $fieldMeta['detail_panel'] ?? null;
+        $panelEnabled = true;
+        if ($panelConfig === null || $panelConfig === false) {
+            $panelEnabled = false;
+        } elseif (is_array($panelConfig)) {
+            $panelEnabled = ($panelConfig['enabled'] ?? true) !== false;
+        }
+        if (!$panelEnabled) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Detail panel disabled.']);
+            exit;
+        }
+
+        $relatedSchema = $this->loadSchemaByModel($fieldMeta['model']);
+        if (!$relatedSchema || empty($relatedSchema['table'])) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Schema unavailable.']);
+            exit;
+        }
+
+        $conditions = ['id = ?'];
+        if (isset($relatedSchema['fields']['is_deleted'])) {
+            $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        $sql = 'SELECT * FROM `' . $relatedSchema['table'] . '` WHERE ' . implode(' AND ', $conditions) . ' LIMIT 1';
+
+        try {
+            $stmt = $this->model->db->prepare($sql);
+            $stmt->execute([$relatedId]);
+            $record = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Unable to load details.']);
+            exit;
+        }
+
+        if (!$record) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Record not found.']);
+            exit;
+        }
+
+        echo json_encode(['success' => true, 'record' => $record], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
     }
 
     protected function filterListingColumns(array $columns): array {
@@ -966,6 +1074,198 @@ class AutoCrudController extends Controller {
 
         $key = is_array($rawValue) ? reset($rawValue) : $rawValue;
         return (string) ($options[$key] ?? $key);
+    }
+
+    protected function formatFieldDisplayValue(string $field, $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+        $fieldMeta = $this->schema['fields'][$field] ?? null;
+        if ($fieldMeta === null) {
+            return $this->stringifyValue($value);
+        }
+
+        if (!empty($fieldMeta['options']) && is_array($fieldMeta['options'])) {
+            $values = $this->normalizeOptionValues($value, $fieldMeta);
+            $labels = [];
+            foreach ($values as $single) {
+                $labels[] = $this->matchOptionLabel($fieldMeta['options'], $single);
+            }
+            $labels = array_values(array_filter($labels, function ($label) {
+                return $label !== null && $label !== '';
+            }));
+            if (!empty($labels)) {
+                return implode(', ', $labels);
+            }
+        }
+
+        $inputType = strtolower($fieldMeta['input'] ?? '');
+        $fieldType = strtolower($fieldMeta['type'] ?? '');
+        if ($inputType === 'switch' || $fieldType === 'boolean') {
+            return $this->formatBooleanLabel($value);
+        }
+
+        return $this->stringifyValue($value);
+    }
+
+    protected function normalizeOptionValues($value, array $fieldMeta): array
+    {
+        if (is_array($value)) {
+            return array_values(array_filter(array_map('trim', array_map('strval', $value)), 'strlen'));
+        }
+        $allowsMultiple = !empty($fieldMeta['multiple'])
+            || in_array(strtolower($fieldMeta['input'] ?? ''), ['multiselect', 'checkboxlist'], true);
+        if ($allowsMultiple && is_string($value) && strpos($value, ',') !== false) {
+            $parts = array_map('trim', explode(',', $value));
+            return array_values(array_filter($parts, 'strlen'));
+        }
+        return [(string) $value];
+    }
+
+    protected function matchOptionLabel(array $options, $value): ?string
+    {
+        foreach ($options as $option) {
+            if (!is_array($option)) {
+                continue;
+            }
+            $optionValue = (string) ($option['value'] ?? '');
+            if ((string) $value === $optionValue) {
+                return (string) ($option['label'] ?? $optionValue);
+            }
+        }
+        return null;
+    }
+
+    protected function formatBooleanLabel($value): string
+    {
+        $truthy = in_array($value, [true, 1, '1', 'true', 'yes'], true);
+        return $truthy ? 'Yes' : 'No';
+    }
+
+    protected function formatStatusBadge($value): string
+    {
+        $label = $this->formatFieldDisplayValue('status', $value);
+        $isActive = in_array($value, [1, '1', true], true);
+        $badgeClass = $isActive ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-secondary';
+        $caption = $label !== '' ? $label : ($isActive ? 'Active' : 'Inactive');
+        return '<span class="badge ' . $badgeClass . '">' . htmlspecialchars($caption, ENT_QUOTES) . '</span>';
+    }
+
+    protected function stringifyValue($value): string
+    {
+        if (is_scalar($value)) {
+            return (string) $value;
+        }
+        if (is_array($value)) {
+            return implode(', ', array_map('strval', $value));
+        }
+        return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    protected function getAuditFieldNames(): array
+    {
+        return ['created', 'updated', 'createdby', 'updatedby'];
+    }
+
+    protected function splitAuditColumns(array $columns): array
+    {
+        $auditFields = array_values(array_intersect($columns, $this->getAuditFieldNames()));
+        if (empty($auditFields)) {
+            return [$columns, []];
+        }
+        $filtered = array_values(array_diff($columns, $auditFields));
+        return [$filtered, $auditFields];
+    }
+
+    protected function buildAuditTooltip(array $row, array $fields, array $userMap): string
+    {
+        if (empty($fields)) {
+            return '';
+        }
+        $lines = [];
+        foreach ($fields as $field) {
+            if (!array_key_exists($field, $row)) {
+                continue;
+            }
+            $rawValue = $row[$field];
+            if ($rawValue === null || $rawValue === '') {
+                continue;
+            }
+            $label = $this->schema['fields'][$field]['caption'] ?? ucwords(str_replace('_', ' ', $field));
+            if (in_array($field, ['createdby', 'updatedby'], true)) {
+                $value = $this->formatUserReference($rawValue, $userMap);
+            } else {
+                $value = $this->formatFieldDisplayValue($field, $rawValue);
+            }
+            if ($value === '') {
+                continue;
+            }
+            $lines[] = $label . ': ' . $value;
+        }
+        return implode("\n", $lines);
+    }
+
+    protected function renderAuditInfoIcon(string $tooltip): string
+    {
+        $tooltip = trim($tooltip);
+        if ($tooltip === '') {
+            $tooltip = 'No audit details available';
+        }
+        $tooltipHtml = nl2br(htmlspecialchars($tooltip, ENT_QUOTES), false);
+        return '<button type="button" class="btn btn-link p-0 text-muted" data-bs-toggle="tooltip" data-bs-html="true" data-bs-placement="top" title="' . $tooltipHtml . '"><i class="bi bi-info-circle"></i></button>';
+    }
+
+    protected function buildUserNameMap(array $rows, array $fields): array
+    {
+        $fields = array_values(array_filter($fields, function ($field) {
+            return in_array($field, ['createdby', 'updatedby'], true);
+        }));
+        if (empty($fields)) {
+            return [];
+        }
+        $ids = [];
+        foreach ($rows as $row) {
+            foreach ($fields as $field) {
+                if (empty($row[$field])) {
+                    continue;
+                }
+                $ids[] = (int) $row[$field];
+            }
+        }
+        $ids = array_values(array_unique(array_filter($ids)));
+        if (empty($ids)) {
+            return [];
+        }
+
+        require_once __DIR__ . '/Database.php';
+        $pdo = Database::getInstance()->getConnection();
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $sql = 'SELECT id, first_name, last_name, username, email FROM users WHERE id IN (' . $placeholders . ')';
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($ids);
+        $map = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $nameParts = array_filter([
+                trim((string) ($row['first_name'] ?? '')),
+                trim((string) ($row['last_name'] ?? '')),
+            ], 'strlen');
+            $label = implode(' ', $nameParts);
+            if ($label === '') {
+                $label = $row['username'] ?? $row['email'] ?? ('User #' . $row['id']);
+            }
+            $map[(int) $row['id']] = $label;
+        }
+        return $map;
+    }
+
+    protected function formatUserReference($value, array $userMap): string
+    {
+        $id = is_scalar($value) ? (int) $value : (int) ($value['id'] ?? 0);
+        if ($id <= 0) {
+            return '';
+        }
+        return $userMap[$id] ?? ('User #' . $id);
     }
 
     protected function schemaHasField($field) {
@@ -1561,6 +1861,82 @@ class AutoCrudController extends Controller {
         }
         $value = array_values(array_filter(array_map('trim', $value), 'strlen'));
         return implode(',', $value);
+    }
+
+    protected function mergeUploadedFiles(array $data, ?int $recordId = null): array
+    {
+        $fields = $this->fileUploadFields();
+        if (empty($fields)) {
+            return $data;
+        }
+
+        $existingRecord = null;
+        foreach ($fields as $field) {
+            $file = $_FILES[$field] ?? null;
+            if (is_array($file) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && !empty($file['tmp_name']) && is_uploaded_file($file['tmp_name'])) {
+                $stored = $this->persistUploadedFile($field, $file);
+                if ($stored !== null) {
+                    $data[$field] = $stored;
+                }
+                continue;
+            }
+
+            if ($recordId !== null && !array_key_exists($field, $data)) {
+                if ($existingRecord === null) {
+                    $existingRecord = $this->fetchRecordById($recordId);
+                }
+                if ($existingRecord && array_key_exists($field, $existingRecord)) {
+                    $data[$field] = $existingRecord[$field];
+                }
+            }
+        }
+
+        return $data;
+    }
+
+    protected function fileUploadFields(): array
+    {
+        $fields = [];
+        foreach ($this->schema['fields'] ?? [] as $name => $props) {
+            $input = strtolower($props['input'] ?? '');
+            $type = strtolower($props['type'] ?? '');
+            if ($input === 'file' || $type === 'file') {
+                $fields[] = $name;
+            }
+        }
+        return $fields;
+    }
+
+    protected function persistUploadedFile(string $field, array $file): ?string
+    {
+        $root = dirname(__DIR__, 2);
+        $baseDir = $root . '/public/uploads';
+        $subDir = date('Y/m');
+        $targetDir = $baseDir . '/' . $subDir;
+        if (!is_dir($targetDir) && !mkdir($targetDir, 0775, true) && !is_dir($targetDir)) {
+            return null;
+        }
+
+        $originalName = $file['name'] ?? '';
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        $safeExtension = $extension !== '' ? '.' . preg_replace('/[^a-z0-9]/i', '', $extension) : '';
+        try {
+            $random = bin2hex(random_bytes(8));
+        } catch (\Throwable $e) {
+            if (function_exists('openssl_random_pseudo_bytes')) {
+                $fallback = openssl_random_pseudo_bytes(8);
+                $random = $fallback !== false ? bin2hex($fallback) : str_replace('.', '', uniqid('', true));
+            } else {
+                $random = str_replace('.', '', uniqid('', true));
+            }
+        }
+        $fileName = $field . '_' . date('Ymd_His') . '_' . $random . $safeExtension;
+        $destination = $targetDir . '/' . $fileName;
+        if (!move_uploaded_file($file['tmp_name'], $destination)) {
+            return null;
+        }
+
+        return 'uploads/' . $subDir . '/' . $fileName;
     }
 
     protected function loadSchemaByModel(string $model): ?array

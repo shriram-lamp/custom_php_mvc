@@ -44,27 +44,48 @@ class BanksController extends Controller
 
     private function fetchBankAccounts(int $orgId): array
     {
-        $sql = 'SELECT id, name FROM accounts
-                WHERE org_id = :org_id AND is_group = 0 AND status = 1
-                  AND (
-                      LOWER(name) LIKE :bank
-                      OR LOWER(code) LIKE :bank_code
-                      OR LOWER(tally_ledger_name) LIKE :bank
-                  )
-                ORDER BY name';
-        $stmt = $this->db->prepare($sql);
-        $stmt->execute([
-            'org_id' => $orgId,
-            'bank' => '%bank%',
-            'bank_code' => 'bank%'
-        ]);
-        $records = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        if (!empty($records)) {
-            return array_map(fn($row) => ['id' => (int)$row['id'], 'name' => $row['name']], $records);
-        }
-        $fallback = $this->db->prepare('SELECT id, name FROM accounts WHERE org_id = :org_id AND is_group = 0 AND status = 1 ORDER BY name LIMIT 10');
-        $fallback->execute(['org_id' => $orgId]);
-        return array_map(fn($row) => ['id' => (int)$row['id'], 'name' => $row['name']], $fallback->fetchAll(PDO::FETCH_ASSOC));
+                $sql = 'SELECT a.id, a.name
+                    FROM accounts a
+                    INNER JOIN org_bank_details obd ON obd.id = a.row_id
+                    WHERE a.is_group = 0
+                      AND a.status = 1
+                      AND a.module = :bank_module
+                      AND obd.org_id = :org_id
+                      AND obd.status = 1
+                      AND obd.is_deleted = 0
+                    ORDER BY a.name';
+                $stmt = $this->db->prepare($sql);
+                $stmt->execute([
+                    'org_id' => $orgId,
+                    'bank_module' => 'org_bank_details',
+                ]);
+                $records = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                if (!empty($records)) {
+                    return array_map(fn($row) => ['id' => (int)$row['id'], 'name' => $row['name']], $records);
+                }
+
+                $legacySql = 'SELECT id, name FROM accounts
+                                            WHERE org_id = :org_id AND is_group = 0 AND status = 1
+                                                AND (
+                                                        LOWER(name) LIKE :bank
+                                                        OR LOWER(code) LIKE :bank_code
+                                                        OR LOWER(tally_ledger_name) LIKE :bank
+                                                )
+                                            ORDER BY name';
+                $legacyStmt = $this->db->prepare($legacySql);
+                $legacyStmt->execute([
+                        'org_id' => $orgId,
+                        'bank' => '%bank%',
+                        'bank_code' => 'bank%'
+                ]);
+                $records = $legacyStmt->fetchAll(PDO::FETCH_ASSOC);
+                if (!empty($records)) {
+                        return array_map(fn($row) => ['id' => (int)$row['id'], 'name' => $row['name']], $records);
+                }
+
+            $fallback = $this->db->prepare('SELECT id, name FROM accounts WHERE org_id = :org_id AND is_group = 0 AND status = 1 ORDER BY name LIMIT 10');
+            $fallback->execute(['org_id' => $orgId]);
+            return array_map(fn($row) => ['id' => (int)$row['id'], 'name' => $row['name']], $fallback->fetchAll(PDO::FETCH_ASSOC));
     }
 
     private function calculateOpeningBalance(int $orgId, int $accountId, string $fromDate): float

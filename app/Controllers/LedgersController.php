@@ -3,9 +3,6 @@
 require_once __DIR__ . '/../Core/Controller.php';
 require_once __DIR__ . '/../Core/Database.php';
 
-use DateTime;
-use PDO;
-
 class LedgersController extends Controller
 {
     private PDO $db;

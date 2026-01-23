@@ -10,6 +10,9 @@ class AccountingModule
         foreach (self::schemas() as $schema) {
             SchemaToMigration::migrateSchema($schema);
         }
+
+        self::publishCrudSchemas();
+        self::normalizeVoucherTypesTable();
         self::seedDefaults();
     }
 
@@ -21,7 +24,6 @@ class AccountingModule
                 'table' => 'account_groups',
                 'fields' => [
                     'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
                     'name' => ['type' => 'varchar', 'length' => 255],
                     'code' => ['type' => 'varchar', 'length' => 50],
                     'parent_group_id' => ['type' => 'int', 'default' => 0],
@@ -109,7 +111,6 @@ class AccountingModule
                 'table' => 'voucher_types',
                 'fields' => [
                     'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
                     'name' => ['type' => 'varchar', 'length' => 50],
                     'code' => ['type' => 'varchar', 'length' => 10],
                     'nature' => ['type' => 'varchar', 'length' => 20],
@@ -206,104 +207,6 @@ class AccountingModule
                 ],
             ],
             [
-                'module' => 'attachments',
-                'table' => 'attachments',
-                'fields' => [
-                    'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
-                    'journal_id' => ['type' => 'int'],
-                    'file_path' => ['type' => 'varchar', 'length' => 255],
-                    'file_type' => ['type' => 'varchar', 'length' => 50],
-                    'original_name' => ['type' => 'varchar', 'length' => 255],
-                    'file_size' => ['type' => 'int'],
-                    'uploaded_by' => ['type' => 'int'],
-                    'uploaded_at' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP'],
-                ],
-            ],
-            [
-                'module' => 'receipt_links',
-                'table' => 'receipt_links',
-                'fields' => [
-                    'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
-                    'receipt_id' => ['type' => 'int'],
-                    'journal_id' => ['type' => 'int'],
-                    'payment_mode' => ['type' => 'varchar', 'length' => 50],
-                    'bank_account_id' => ['type' => 'int'],
-                    'reference_no' => ['type' => 'varchar', 'length' => 100],
-                    'receipt_date' => ['type' => 'datetime'],
-                    'amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'status' => ['type' => 'int', 'default' => 1],
-                    'created' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP'],
-                    'updated' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP', 'on_update' => 'CURRENT_TIMESTAMP'],
-                ],
-            ],
-            [
-                'module' => 'payment_links',
-                'table' => 'payment_links',
-                'fields' => [
-                    'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
-                    'payment_id' => ['type' => 'int'],
-                    'journal_id' => ['type' => 'int'],
-                    'instrument_no' => ['type' => 'varchar', 'length' => 100],
-                    'bank_account_id' => ['type' => 'int'],
-                    'payment_date' => ['type' => 'datetime'],
-                    'amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'status' => ['type' => 'int', 'default' => 1],
-                    'created' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP'],
-                    'updated' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP', 'on_update' => 'CURRENT_TIMESTAMP'],
-                ],
-            ],
-            [
-                'module' => 'bill_links',
-                'table' => 'bill_links',
-                'fields' => [
-                    'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
-                    'bill_id' => ['type' => 'int'],
-                    'journal_id' => ['type' => 'int'],
-                    'due_date' => ['type' => 'date'],
-                    'amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'balance_amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'status' => ['type' => 'int', 'default' => 1],
-                    'created' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP'],
-                    'updated' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP', 'on_update' => 'CURRENT_TIMESTAMP'],
-                ],
-            ],
-            [
-                'module' => 'expense_claim_links',
-                'table' => 'expense_claim_links',
-                'fields' => [
-                    'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
-                    'expense_claim_id' => ['type' => 'int'],
-                    'journal_id' => ['type' => 'int'],
-                    'employee_id' => ['type' => 'int'],
-                    'approval_status' => ['type' => 'varchar', 'length' => 50],
-                    'reimbursable_amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'settled_amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'status' => ['type' => 'int', 'default' => 1],
-                    'created' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP'],
-                    'updated' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP', 'on_update' => 'CURRENT_TIMESTAMP'],
-                ],
-            ],
-            [
-                'module' => 'tax_ledger_details',
-                'table' => 'tax_ledger_details',
-                'fields' => [
-                    'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
-                    'journal_line_id' => ['type' => 'int'],
-                    'tax_code_id' => ['type' => 'int'],
-                    'tax_component' => ['type' => 'varchar', 'length' => 50],
-                    'taxable_amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'tax_amount' => ['type' => 'decimal', 'precision' => 18, 'scale' => 2],
-                    'created' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP'],
-                    'updated' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP', 'on_update' => 'CURRENT_TIMESTAMP'],
-                ],
-            ],
-            [
                 'module' => 'bank_accounts',
                 'table' => 'bank_accounts',
                 'fields' => [
@@ -338,22 +241,6 @@ class AccountingModule
                 ],
             ],
             [
-                'module' => 'tally_export_queue',
-                'table' => 'tally_export_queue',
-                'fields' => [
-                    'id' => ['type' => 'int', 'auto_increment' => true, 'primary' => true],
-                    'org_id' => ['type' => 'int'],
-                    'journal_id' => ['type' => 'int'],
-                    'export_status' => ['type' => 'varchar', 'length' => 30],
-                    'export_file' => ['type' => 'varchar', 'length' => 255],
-                    'attempts' => ['type' => 'int', 'default' => 0],
-                    'last_error' => ['type' => 'text'],
-                    'exported_at' => ['type' => 'datetime'],
-                    'created' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP'],
-                    'updated' => ['type' => 'timestamp', 'default' => 'CURRENT_TIMESTAMP', 'on_update' => 'CURRENT_TIMESTAMP'],
-                ],
-            ],
-            [
                 'module' => 'fiscal_periods',
                 'table' => 'fiscal_periods',
                 'fields' => [
@@ -376,12 +263,27 @@ class AccountingModule
     {
         $db = Database::getInstance()->getConnection();
         $orgIds = self::organisationIds($db);
+        $groupMap = self::seedAccountGroups($db);
+
+        self::seedVoucherTypes($db);
 
         foreach ($orgIds as $orgId) {
-            self::seedVoucherTypes($db, $orgId);
-            $groupMap = self::seedAccountGroups($db, $orgId);
             self::seedAccounts($db, $orgId, $groupMap);
         }
+
+        self::ensureAccessRights($db);
+    }
+
+    public static function bootstrapOrganisation(int $orgId): void
+    {
+        if ($orgId <= 0) {
+            return;
+        }
+
+        $db = Database::getInstance()->getConnection();
+        $groupMap = self::seedAccountGroups($db);
+        self::seedVoucherTypes($db);
+        self::seedAccounts($db, $orgId, $groupMap);
     }
 
     private static function organisationIds(PDO $db): array
@@ -399,11 +301,11 @@ class AccountingModule
         return array_map('intval', $ids);
     }
 
-    private static function seedVoucherTypes(PDO $db, int $orgId): void
+    private static function seedVoucherTypes(PDO $db): void
     {
-        $stmt = $db->prepare('SELECT COUNT(*) FROM voucher_types WHERE org_id = :org_id');
-        $stmt->execute(['org_id' => $orgId]);
-        if ((int)$stmt->fetchColumn() > 0) {
+        $stmt = $db->query('SELECT COUNT(*) FROM voucher_types');
+        $count = $stmt ? (int)$stmt->fetchColumn() : 0;
+        if ($count > 0) {
             return;
         }
 
@@ -416,10 +318,9 @@ class AccountingModule
             ['Purchase', 'PUR', 'Purchase'],
         ];
 
-        $insert = $db->prepare('INSERT INTO voucher_types (org_id, name, code, nature, tally_voucher_type, status) VALUES (:org_id, :name, :code, :nature, :tally, 1)');
+        $insert = $db->prepare('INSERT INTO voucher_types (name, code, nature, tally_voucher_type, status) VALUES (:name, :code, :nature, :tally, 1)');
         foreach ($defaults as [$name, $code, $nature]) {
             $insert->execute([
-                'org_id' => $orgId,
                 'name' => $name,
                 'code' => $code,
                 'nature' => $nature,
@@ -428,11 +329,10 @@ class AccountingModule
         }
     }
 
-    private static function seedAccountGroups(PDO $db, int $orgId): array
+    private static function seedAccountGroups(PDO $db): array
     {
-        $stmt = $db->prepare('SELECT code, id FROM account_groups WHERE org_id = :org_id');
-        $stmt->execute(['org_id' => $orgId]);
-        $existing = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+        $stmt = $db->query('SELECT code, id FROM account_groups');
+        $existing = $stmt ? $stmt->fetchAll(PDO::FETCH_KEY_PAIR) : [];
         $required = [
             'AST' => 'Assets',
             'LIB' => 'Liabilities',
@@ -443,20 +343,220 @@ class AccountingModule
 
         $missing = array_diff_key($required, $existing);
         if (!empty($missing)) {
-            $insert = $db->prepare('INSERT INTO account_groups (org_id, name, code, parent_group_id, tally_group_name, status) VALUES (:org_id, :name, :code, 0, :tally, 1)');
+            $insert = $db->prepare('INSERT INTO account_groups (name, code, parent_group_id, tally_group_name, status) VALUES (:name, :code, 0, :tally, 1)');
             foreach ($missing as $code => $name) {
                 $insert->execute([
-                    'org_id' => $orgId,
                     'name' => $name,
                     'code' => $code,
                     'tally' => $name,
                 ]);
             }
-            $stmt->execute(['org_id' => $orgId]);
-            $existing = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+            $stmt = $db->query('SELECT code, id FROM account_groups');
+            $existing = $stmt ? $stmt->fetchAll(PDO::FETCH_KEY_PAIR) : [];
         }
 
         return $existing;
+    }
+
+    private static function publishCrudSchemas(): void
+    {
+        $targetDir = __DIR__ . '/../Core/models';
+        if (!is_dir($targetDir)) {
+            mkdir($targetDir, 0777, true);
+        }
+
+        foreach (self::schemas() as $schema) {
+            $table = $schema['table'] ?? '';
+            if ($table === '') {
+                continue;
+            }
+            $filePath = $targetDir . '/' . $table . '.schema.json';
+            if (file_exists($filePath)) {
+                continue;
+            }
+            $payload = self::buildCrudSchemaPayload($schema);
+            if (empty($payload)) {
+                continue;
+            }
+            file_put_contents(
+                $filePath,
+                json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            );
+        }
+    }
+
+    private static function normalizeVoucherTypesTable(): void
+    {
+        $db = Database::getInstance()->getConnection();
+        if (!self::tableHasColumn($db, 'voucher_types', 'org_id')) {
+            return;
+        }
+
+        try {
+            $db->exec('ALTER TABLE voucher_types DROP COLUMN org_id');
+        } catch (\Throwable $e) {
+            // ignore drop failures so migrations can proceed
+        }
+    }
+
+    private static function buildCrudSchemaPayload(array $schema): array
+    {
+        if (empty($schema['table']) || empty($schema['module']) || empty($schema['fields'])) {
+            return [];
+        }
+
+        $fields = [];
+        foreach ($schema['fields'] as $field => $props) {
+            if (!is_array($props)) {
+                continue;
+            }
+            if (!isset($props['caption'])) {
+                $props['caption'] = self::humanize($field);
+            }
+            $fields[$field] = $props;
+        }
+
+        if (empty($fields)) {
+            return [];
+        }
+
+        $payload = [
+            'module' => $schema['module'],
+            'table' => $schema['table'],
+            'caption' => $schema['caption'] ?? self::humanize($schema['table']),
+            'list' => $schema['list'] ?? 'dynamic',
+            'fields' => $fields,
+        ];
+
+        if (!empty($schema['required']) && is_array($schema['required'])) {
+            $payload['required'] = array_values(array_filter($schema['required'], 'strlen'));
+        }
+
+        return $payload;
+    }
+
+    private static function humanize(string $value): string
+    {
+        $normalized = trim(str_replace(['_', '-'], ' ', $value));
+        if ($normalized === '') {
+            return $value;
+        }
+        return ucwords($normalized);
+    }
+
+    private static function tableHasColumn(PDO $db, string $table, string $column): bool
+    {
+        try {
+            $stmt = $db->prepare('SHOW COLUMNS FROM `' . $table . '` LIKE :column');
+            $stmt->execute(['column' => $column]);
+            return (bool)$stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    private static function ensureAccessRights(PDO $db): void
+    {
+        $roleId = self::administratorRoleId($db);
+        if ($roleId === null) {
+            return;
+        }
+
+        try {
+            $checkStmt = $db->prepare('SELECT COUNT(*) FROM accessrights WHERE role_id = :role_id AND module = :module');
+            $insertStmt = $db->prepare('INSERT INTO accessrights (module, role_id, access, status) VALUES (:module, :role_id, :access, 1)');
+        } catch (\Throwable $e) {
+            return;
+        }
+
+        $modules = [];
+        foreach (self::schemas() as $schema) {
+            $module = $schema['module'] ?? ($schema['table'] ?? '');
+            if ($module === '') {
+                continue;
+            }
+            $modules[] = $module;
+        }
+        $modules = array_values(array_unique(array_merge($modules, self::accountMenuModules())));
+
+        foreach ($modules as $module) {
+            try {
+                $checkStmt->execute(['role_id' => $roleId, 'module' => $module]);
+                $exists = ((int)$checkStmt->fetchColumn()) > 0;
+            } catch (\Throwable $e) {
+                return;
+            }
+
+            if ($exists) {
+                continue;
+            }
+
+            try {
+                $insertStmt->execute([
+                    'module' => $module,
+                    'role_id' => $roleId,
+                    'access' => 'all',
+                ]);
+            } catch (\Throwable $e) {
+                // ignore duplicate insert errors
+            }
+        }
+    }
+
+    private static function accountMenuModules(): array
+    {
+        $menuFile = __DIR__ . '/../../config/menu.php';
+        if (!file_exists($menuFile)) {
+            return [];
+        }
+
+        try {
+            $menu = require $menuFile;
+        } catch (\Throwable $e) {
+            return [];
+        }
+
+        if (!is_array($menu)) {
+            return [];
+        }
+
+        foreach ($menu as $section) {
+            if (($section['key'] ?? null) !== 'accounts') {
+                continue;
+            }
+            $children = $section['children'] ?? [];
+            if (!is_array($children)) {
+                continue;
+            }
+
+            $modules = [];
+            foreach ($children as $child) {
+                $module = $child['module'] ?? null;
+                if (is_string($module) && $module !== '') {
+                    $modules[] = $module;
+                }
+            }
+            return array_values(array_unique($modules));
+        }
+
+        return [];
+    }
+
+    private static function administratorRoleId(PDO $db): ?int
+    {
+        try {
+            $stmt = $db->prepare('SELECT id FROM roles WHERE LOWER(name) = :name LIMIT 1');
+            $stmt->execute(['name' => 'administrator']);
+            $id = $stmt->fetchColumn();
+            if ($id) {
+                return (int)$id;
+            }
+            $fallback = $db->query('SELECT id FROM roles ORDER BY id ASC LIMIT 1');
+            $fallbackId = $fallback ? $fallback->fetchColumn() : false;
+            return $fallbackId ? (int)$fallbackId : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     private static function seedAccounts(PDO $db, int $orgId, array $groupMap): void

@@ -7,6 +7,8 @@
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Employee ID" },
     "name": { "type": "string", "length": 255, "caption": "Employee Name" },
     "email": { "type": "string", "format": "email", "unique": true, "caption": "Email" },
+    "city_id": { "type": "int", "relation": "belongsTo", "model": "master_city", "nullable": true, "caption": "City" },
+    "phone": { "type": "string", "length": 50, "nullable": true, "caption": "Phone" },
     "designation_id": { "type": "int", "relation": "belongsTo", "model": "designations", "nullable": true, "caption": "Position" },
     "department_id": { "type": "int", "relation": "belongsTo", "model": "departments", "nullable": true, "caption": "Department" },
     "status": {

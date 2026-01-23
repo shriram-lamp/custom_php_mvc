@@ -1,0 +1,54 @@
+{
+    "module": "tax_ledger_details",
+    "table": "tax_ledger_details",
+    "caption": "Tax Ledger Details",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "journal_line_id": {
+            "type": "int",
+            "caption": "Journal Line Id"
+        },
+        "tax_code_id": {
+            "type": "int",
+            "caption": "Tax Code Id"
+        },
+        "tax_component": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Tax Component"
+        },
+        "taxable_amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "caption": "Taxable Amount"
+        },
+        "tax_amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "caption": "Tax Amount"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

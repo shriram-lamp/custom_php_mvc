@@ -5,8 +5,7 @@
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Payment ID", "form": false, "list": false },
-    "firm_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
-    "company_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Company" },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
     "vendor_id": { "type": "int", "relation": "belongsTo", "model": "vendors", "caption": "Vendor" },
     "bill_id": {
       "type": "int",

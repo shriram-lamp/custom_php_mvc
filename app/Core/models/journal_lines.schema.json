@@ -1,0 +1,85 @@
+{
+    "module": "journal_lines",
+    "table": "journal_lines",
+    "caption": "Journal Lines",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "journal_id": {
+            "type": "int",
+            "caption": "Journal Id"
+        },
+        "line_no": {
+            "type": "int",
+            "caption": "Line No"
+        },
+        "account_id": {
+            "type": "int",
+            "caption": "Account Id"
+        },
+        "party_id": {
+            "type": "int",
+            "caption": "Party Id"
+        },
+        "cost_center_id": {
+            "type": "int",
+            "caption": "Cost Center Id"
+        },
+        "tax_code_id": {
+            "type": "int",
+            "caption": "Tax Code Id"
+        },
+        "debit_amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "default": 0,
+            "caption": "Debit Amount"
+        },
+        "credit_amount": {
+            "type": "decimal",
+            "precision": 18,
+            "scale": 2,
+            "default": 0,
+            "caption": "Credit Amount"
+        },
+        "narration": {
+            "type": "varchar",
+            "length": 500,
+            "caption": "Narration"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        },
+        "createdby": {
+            "type": "int",
+            "caption": "Createdby"
+        },
+        "updatedby": {
+            "type": "int",
+            "caption": "Updatedby"
+        }
+    }
+}

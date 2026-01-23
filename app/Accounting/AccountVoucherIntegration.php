@@ -23,7 +23,7 @@ class AccountVoucherIntegration
         if ($voucherTypeKey === '') {
             return null;
         }
-        $voucherTypeId = self::ensureVoucherType($db, $orgId, $voucherTypeKey, $userId);
+        $voucherTypeId = self::ensureVoucherType($db, $voucherTypeKey, $userId);
         if (!$voucherTypeId) {
             return null;
         }
@@ -114,11 +114,11 @@ class AccountVoucherIntegration
         ]);
     }
 
-    private static function ensureVoucherType(PDO $db, int $orgId, string $key, ?int $userId): ?int
+    private static function ensureVoucherType(PDO $db, string $key, ?int $userId): ?int
     {
         $code = strtolower($key);
-        $stmt = $db->prepare('SELECT id FROM voucher_types WHERE org_id = :org_id AND (LOWER(code) = :code OR LOWER(name) = :code) LIMIT 1');
-        $stmt->execute(['org_id' => $orgId, 'code' => $code]);
+        $stmt = $db->prepare('SELECT id FROM voucher_types WHERE LOWER(code) = :code OR LOWER(name) = :code LIMIT 1');
+        $stmt->execute(['code' => $code]);
         $id = $stmt->fetchColumn();
         if ($id) {
             return (int)$id;
@@ -128,9 +128,8 @@ class AccountVoucherIntegration
         if ($abbr === '') {
             $abbr = strtoupper(substr($name, 0, 3));
         }
-        $insert = $db->prepare('INSERT INTO voucher_types (org_id, name, code, nature, tally_voucher_type, status, createdby, updatedby) VALUES (:org_id, :name, :code, :nature, :tally, 1, :user, :user)');
+        $insert = $db->prepare('INSERT INTO voucher_types (name, code, nature, tally_voucher_type, status, createdby, updatedby) VALUES (:name, :code, :nature, :tally, 1, :user, :user)');
         $insert->execute([
-            'org_id' => $orgId,
             'name' => $name,
             'code' => $abbr,
             'nature' => $name,
@@ -299,12 +298,27 @@ class AccountVoucherIntegration
         $taxConfig = $schema['tax_integration'] ?? [];
         $baseField = $config['base_amount_field'] ?? ($taxConfig['taxable_field'] ?? 'amount');
         $baseAmount = self::roundAmount((float)($record[$baseField] ?? 0));
-        $taxTotal = 0.0;
+        $preparedTaxes = [];
+        $taxEffect = 0.0;
         foreach ($taxLines as $taxLine) {
-            $taxTotal += (float)($taxLine['tax_amount'] ?? 0);
+            $taxAmount = self::roundAmount((float)($taxLine['tax_amount'] ?? 0));
+            if ($taxAmount <= 0) {
+                continue;
+            }
+            $taxType = class_exists('TaxEngine') ? TaxEngine::normalizeTaxType($taxLine['tax_type'] ?? null) : 'excluded';
+            if ($taxType === 'deduction') {
+                $taxEffect -= $taxAmount;
+            } elseif ($taxType !== 'included') {
+                $taxEffect += $taxAmount;
+            }
+            $preparedTaxes[] = [
+                'data' => $taxLine,
+                'amount' => $taxAmount,
+                'type' => $taxType,
+            ];
         }
         if ($baseAmount <= 0) {
-            $baseAmount = max(0.0, $grandTotal - $taxTotal);
+            $baseAmount = max(0.0, $grandTotal - $taxEffect);
         }
 
         $expenseAccountId = self::resolveExpenseAccountId($db, $schema, $record, $config, $orgId);
@@ -318,19 +332,28 @@ class AccountVoucherIntegration
             ];
         }
 
-        foreach ($taxLines as $taxLine) {
-            $taxAmount = self::roundAmount((float)($taxLine['tax_amount'] ?? 0));
-            if ($taxAmount <= 0) {
-                continue;
-            }
+        foreach ($preparedTaxes as $taxEntry) {
+            $taxLine = $taxEntry['data'];
+            $taxAmount = $taxEntry['amount'];
+            $taxType = $taxEntry['type'];
             $taxAccountId = self::resolveTaxAccountId($db, $orgId, $taxLine);
-            $lines[] = [
-                'account_id' => $taxAccountId,
-                'party_id' => null,
-                'debit_amount' => $taxAmount,
-                'credit_amount' => 0.0,
-                'narration' => 'Tax ' . ($taxLine['tax_percent'] ?? ''),
-            ];
+            if ($taxType === 'deduction') {
+                $lines[] = [
+                    'account_id' => $taxAccountId,
+                    'party_id' => null,
+                    'debit_amount' => 0.0,
+                    'credit_amount' => $taxAmount,
+                    'narration' => 'Tax Deduction ' . ($taxLine['tax_percent'] ?? ''),
+                ];
+            } else {
+                $lines[] = [
+                    'account_id' => $taxAccountId,
+                    'party_id' => null,
+                    'debit_amount' => $taxAmount,
+                    'credit_amount' => 0.0,
+                    'narration' => 'Tax ' . ($taxLine['tax_percent'] ?? ''),
+                ];
+            }
         }
 
         $creditAccountId = $partyDetails['account_id'] ?? $partyDetails['fallback_account_id'];
@@ -486,15 +509,14 @@ class AccountVoucherIntegration
     private static function ensureAccountGroup(PDO $db, int $orgId, string $groupCode, string $groupName): int
     {
         $groupCode = strtoupper($groupCode ?: 'AST');
-        $stmt = $db->prepare('SELECT id FROM account_groups WHERE org_id = :org_id AND code = :code LIMIT 1');
-        $stmt->execute(['org_id' => $orgId, 'code' => $groupCode]);
+        $stmt = $db->prepare('SELECT id FROM account_groups WHERE code = :code LIMIT 1');
+        $stmt->execute(['code' => $groupCode]);
         $id = $stmt->fetchColumn();
         if ($id) {
             return (int)$id;
         }
-        $insert = $db->prepare('INSERT INTO account_groups (org_id, name, code, parent_group_id, tally_group_name, status) VALUES (:org_id, :name, :code, 0, :tally, 1)');
+        $insert = $db->prepare('INSERT INTO account_groups (org_id, name, code, parent_group_id, tally_group_name, status) VALUES (0, :name, :code, 0, :tally, 1)');
         $insert->execute([
-            'org_id' => $orgId,
             'name' => $groupName ?: $groupCode,
             'code' => $groupCode,
             'tally' => $groupName ?: $groupCode,

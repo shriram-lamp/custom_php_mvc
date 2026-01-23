@@ -1,0 +1,81 @@
+{
+  "module": "payments",
+  "table": "payments",
+  "caption": "Payments",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Payment ID", "form": false, "list": false },
+    "firm_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
+    "company_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Company" },
+    "vendor_id": { "type": "int", "relation": "belongsTo", "model": "vendors", "caption": "Vendor" },
+    "bill_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "bills",
+      "caption": "Bill"
+    },
+    "amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Amount" },
+    "payment_date": { "type": "date", "caption": "Payment Date" },
+    "payment_mode": { "type": "int", "relation": "belongsTo", "model": "payment_mode_master", "caption": "Payment Mode" },
+    "payment_type": {
+      "type": "varchar",
+      "length": 30,
+      "input": "select",
+      "options": [
+        { "value": "bill_payment", "label": "Bill Payment" },
+        { "value": "commission", "label": "Commission" }
+      ],
+      "caption": "Payment Type"
+    },
+    "payment_ref_no": { "type": "varchar", "length": 150, "caption": "Payment Reference" },
+    "remark": { "type": "text", "nullable": true, "caption": "Remark" },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Confirmed" },
+        { "value": 0, "label": "Pending" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted",
+      "form": false,
+      "list": false
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created",
+      "form": false,
+      "list": false
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated",
+      "form": false,
+      "list": false
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By", "form": false, "list": false },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By", "form": false, "list": false }
+  },
+  "required": [
+    "firm_id",
+    "company_id",
+    "vendor_id",
+    "bill_id",
+    "amount",
+    "payment_date",
+    "payment_type"
+  ]
+}

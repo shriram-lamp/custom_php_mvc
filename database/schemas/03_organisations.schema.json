@@ -12,6 +12,14 @@
     "firm_city": { "type": "int", "relation": "belongsTo", "model": "master_city", "caption": "City" },
     "firm_phone": { "type": "varchar", "length": 50, "caption": "Phone" },
     "firm_email": { "type": "varchar", "length": 255, "caption": "Email", "format": "email" },
+    "firm_logo": {
+      "type": "varchar",
+      "length": 255,
+      "input": "file",
+      "nullable": true,
+      "caption": "Logo",
+      "allowed_extensions": ["jpg", "jpeg", "png", "gif", "webp", "svg"]
+    },
     "status": {
       "type": "int",
       "default": 1,

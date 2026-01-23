@@ -1,0 +1,99 @@
+{
+    "module": "accounts",
+    "table": "accounts",
+    "caption": "Accounts",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "account_group_id": {
+            "type": "int",
+            "caption": "Account Group Id"
+        },
+        "parent_account_id": {
+            "type": "int",
+            "default": 0,
+            "caption": "Parent Account Id"
+        },
+        "module": {
+            "type": "varchar",
+            "length": 100,
+            "nullable": true,
+            "caption": "Module"
+        },
+        "row_id": {
+            "type": "int",
+            "default": 0,
+            "caption": "Row Id"
+        },
+        "name": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Name"
+        },
+        "code": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Code"
+        },
+        "account_type": {
+            "type": "varchar",
+            "length": 20,
+            "caption": "Account Type"
+        },
+        "is_group": {
+            "type": "int",
+            "default": 0,
+            "caption": "Is Group"
+        },
+        "tally_ledger_name": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Tally Ledger Name"
+        },
+        "tally_group_name": {
+            "type": "varchar",
+            "length": 255,
+            "caption": "Tally Group Name"
+        },
+        "opening_balance": {
+            "type": "decimal",
+            "precision": 15,
+            "scale": 2,
+            "default": 0,
+            "caption": "Opening Balance"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        },
+        "createdby": {
+            "type": "int",
+            "caption": "Createdby"
+        },
+        "updatedby": {
+            "type": "int",
+            "caption": "Updatedby"
+        }
+    }
+}

@@ -3,8 +3,6 @@
 require_once __DIR__ . '/../Core/Controller.php';
 require_once __DIR__ . '/../Accounting/Services/AccountingService.php';
 
-use Throwable;
-
 class AccountingController extends Controller
 {
     private AccountingService $service;
@@ -17,7 +15,7 @@ class AccountingController extends Controller
     public function index(): void
     {
         $orgId = $this->currentOrgId();
-        $voucherTypes = $this->service->listVoucherTypes($orgId);
+        $voucherTypes = $this->service->listVoucherTypes();
         $recent = $this->service->listVouchers($orgId, ['limit' => 10]);
         $content = $this->renderView('accounting/index', [
             'voucherTypes' => $voucherTypes,
@@ -29,7 +27,7 @@ class AccountingController extends Controller
     public function voucherTypes(): void
     {
         $this->ensureRequestMethod('GET');
-        $data = $this->service->listVoucherTypes($this->currentOrgId());
+        $data = $this->service->listVoucherTypes();
         $this->jsonResponse(['data' => $data]);
     }
 
@@ -39,7 +37,7 @@ class AccountingController extends Controller
         try {
             $payload = $this->payload();
             $payload['user_id'] = $this->currentUserId();
-            $record = $this->service->saveVoucherType($this->currentOrgId(), $payload);
+            $record = $this->service->saveVoucherType($payload);
             $this->jsonResponse(['message' => 'Voucher type saved.', 'data' => $record]);
         } catch (Throwable $e) {
             $this->jsonResponse(['error' => $e->getMessage()], 422);

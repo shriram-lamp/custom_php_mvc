@@ -1,0 +1,80 @@
+{
+    "module": "vouchers",
+    "table": "vouchers",
+    "caption": "Vouchers",
+    "list": "dynamic",
+    "fields": {
+        "id": {
+            "type": "int",
+            "auto_increment": true,
+            "primary": true,
+            "caption": "Id"
+        },
+        "org_id": {
+            "type": "int",
+            "caption": "Org Id"
+        },
+        "voucher_type_id": {
+            "type": "int",
+            "caption": "Voucher Type Id"
+        },
+        "module": {
+            "type": "varchar",
+            "length": 100,
+            "caption": "Module"
+        },
+        "row_id": {
+            "type": "int",
+            "default": 0,
+            "caption": "Row Id"
+        },
+        "voucher_no": {
+            "type": "varchar",
+            "length": 50,
+            "caption": "Voucher No"
+        },
+        "voucher_date": {
+            "type": "date",
+            "caption": "Voucher Date"
+        },
+        "narration": {
+            "type": "text",
+            "caption": "Narration"
+        },
+        "reference_no": {
+            "type": "varchar",
+            "length": 100,
+            "caption": "Reference No"
+        },
+        "total_amount": {
+            "type": "decimal",
+            "precision": 15,
+            "scale": 2,
+            "caption": "Total Amount"
+        },
+        "party_account_id": {
+            "type": "int",
+            "caption": "Party Account Id"
+        },
+        "created_by": {
+            "type": "int",
+            "caption": "Created By"
+        },
+        "status": {
+            "type": "int",
+            "default": 1,
+            "caption": "Status"
+        },
+        "created": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "caption": "Created"
+        },
+        "updated": {
+            "type": "timestamp",
+            "default": "CURRENT_TIMESTAMP",
+            "on_update": "CURRENT_TIMESTAMP",
+            "caption": "Updated"
+        }
+    }
+}

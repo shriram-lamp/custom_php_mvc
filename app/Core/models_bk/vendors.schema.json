@@ -1,0 +1,92 @@
+{
+  "module": "vendors",
+  "table": "vendors",
+  "caption": "Company",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "ID", "form": false, "list": false },
+    "company_name": { "type": "varchar", "length": 255, "caption": "Company/Vendor Name" },
+    "company_gst": { "type": "varchar", "length": 50, "caption": "GST Number" },
+    "company_incharge": { "type": "varchar", "length": 150, "caption": "In-charge" },
+    "company_email": { "type": "varchar", "length": 255, "format": "email", "caption": "Email" },
+    "company_phone": { "type": "varchar", "length": 50, "caption": "Phone" },
+    "company_website": { "type": "varchar", "length": 255, "caption": "Website" },
+    "company_logo": {
+      "type": "varchar",
+      "length": 255,
+      "input": "file",
+      "nullable": true,
+      "caption": "Logo",
+      "allowed_extensions": ["jpg", "jpeg", "png", "gif", "webp", "svg"]
+    },
+    "company_address": { "type": "text", "caption": "Address" },
+    "associate_firm": {
+      "type": "text",
+      "relation": "hasMany",
+      "model": "organisations",
+      "caption": "Associate Firms",
+      "input": "checkbox",
+      "multiple": true
+    },
+    "account_id": { "type": "int", "relation": "belongsTo", "model": "accounts", "nullable": true, "caption": "Linked Account", "form": false, "list": false },
+    "company_status": {
+      "type": "varchar",
+      "length": 20,
+      "default": "active",
+      "input": "select",
+      "options": [
+        { "value": "active", "label": "Active" },
+        { "value": "inactive", "label": "Inactive" }
+      ],
+      "caption": "Company Status"
+    },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Active" },
+        { "value": 0, "label": "Inactive" }
+      ],
+      "caption": "Status",
+      "form": false,
+      "list": false
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted",
+      "form": false,
+      "list": false
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created",
+      "form": false,
+      "list": false
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated",
+      "form": false,
+      "list": false
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By", "form": false, "list": false },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By", "form": false, "list": false }
+  },
+  "required": ["company_name", "company_status"],
+  "accounts_integration": true,
+  "accounts_integration_fields": {
+    "account_name": "company_name",
+    "account_type": "Sundry Creditors",
+    "account_group_code": "LIB"
+  }
+}
