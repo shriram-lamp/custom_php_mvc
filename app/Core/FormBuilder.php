@@ -431,7 +431,7 @@ class FormBuilder
     protected static function getOptionsFromProps(array $props): array
     {
         if (!empty($props['relation']) && in_array($props['relation'], ['belongsTo', 'hasMany'], true) && !empty($props['model'])) {
-            return self::loadRelationOptions($props['model']);
+            return self::loadRelationOptions($props);
         }
         $options = $props['options'] ?? [];
         if (empty($options) || !is_array($options)) {
@@ -466,17 +466,29 @@ class FormBuilder
         return $result;
     }
 
-    protected static function loadRelationOptions(string $table): array
+    protected static function loadRelationOptions(array $props): array
     {
         static $cache = [];
-        $table = strtolower($table);
-        if (isset($cache[$table])) {
-            return $cache[$table];
+        $table = $props['model'] ?? '';
+        if ($table === '') {
+            return [];
+        }
+
+        $optionTextRaw = (string) ($props['option_text'] ?? '');
+        $valueColumn = trim((string) ($props['option_value'] ?? 'id'));
+        if ($valueColumn === '' || !preg_match('/^[a-zA-Z0-9_]+$/', $valueColumn) || !self::relationHasColumn($table, $valueColumn)) {
+            $valueColumn = 'id';
+        }
+        $cacheKey = strtolower($table) . '|' . strtolower($valueColumn) . '|' . strtolower($optionTextRaw);
+        if (isset($cache[$cacheKey])) {
+            return $cache[$cacheKey];
         }
 
         require_once __DIR__ . '/Database.php';
         $pdo = Database::getInstance()->getConnection();
-        $labelColumn = self::resolveRelationLabelColumn($table);
+        $labelColumns = self::resolveRelationLabelColumnsList($table, $optionTextRaw);
+        $columnsToSelect = array_unique(array_merge([$valueColumn], $labelColumns));
+
         $conditions = [];
         if (self::relationHasColumn($table, 'is_deleted')) {
             $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
@@ -485,17 +497,38 @@ class FormBuilder
             $conditions[] = '(status = 1 OR status IS NULL)';
         }
 
-        $sql = 'SELECT id, `' . $labelColumn . '` AS label FROM `' . $table . '`';
+        $selectParts = array_map(static function ($column) {
+            return '`' . $column . '`';
+        }, $columnsToSelect);
+        $sql = 'SELECT ' . implode(', ', $selectParts) . ' FROM `' . $table . '`';
         if (!empty($conditions)) {
             $sql .= ' WHERE ' . implode(' AND ', $conditions);
         }
-        $sql .= ' ORDER BY `' . $labelColumn . '`';
+        $orderColumns = array_map(static function ($column) {
+            return '`' . $column . '`';
+        }, $labelColumns);
+        if (!empty($orderColumns)) {
+            $sql .= ' ORDER BY ' . implode(', ', $orderColumns);
+        }
         $stmt = $pdo->query($sql);
         $options = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $options[$row['id']] = $row['label'];
+            $value = $row[$valueColumn] ?? null;
+            if ($value === null || $value === '') {
+                continue;
+            }
+            $labelParts = [];
+            foreach ($labelColumns as $column) {
+                $part = trim((string) ($row[$column] ?? ''));
+                if ($part !== '') {
+                    $labelParts[] = $part;
+                }
+            }
+            $label = $labelParts ? implode(' - ', $labelParts) : (string) $value;
+            $options[(string) $value] = $label;
         }
-        return $cache[$table] = $options;
+
+        return $cache[$cacheKey] = $options;
     }
 
     protected static function toArrayValue($value): array
@@ -1210,6 +1243,38 @@ HTML;
 })();
 </script>
 HTML;
+    }
+
+    protected static function resolveRelationLabelColumnsList(string $table, string $optionText = ''): array
+    {
+        $custom = self::filterRequestedRelationColumns($table, $optionText);
+        if (!empty($custom)) {
+            return $custom;
+        }
+        return [self::resolveRelationLabelColumn($table)];
+    }
+
+    protected static function filterRequestedRelationColumns(string $table, string $optionText): array
+    {
+        $optionText = trim($optionText);
+        if ($optionText === '') {
+            return [];
+        }
+        $requested = array_filter(array_map('trim', explode(',', $optionText)), 'strlen');
+        if (empty($requested)) {
+            return [];
+        }
+        $valid = [];
+        foreach ($requested as $column) {
+            if (!preg_match('/^[a-zA-Z0-9_]+$/', $column)) {
+                continue;
+            }
+            if (!self::relationHasColumn($table, $column)) {
+                continue;
+            }
+            $valid[] = $column;
+        }
+        return $valid;
     }
 
     protected static function resolveRelationLabelColumn(string $table): string

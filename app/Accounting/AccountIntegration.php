@@ -119,7 +119,7 @@ class AccountIntegration
         if ($id) {
             return (int)$id;
         }
-        $insert = $db->prepare('INSERT INTO account_groups (org_id, name, code, parent_group_id, tally_group_name, status) VALUES (0, :name, :code, 0, :tally, 1)');
+        $insert = $db->prepare('INSERT INTO account_groups (name, code, parent_group_id, tally_group_name, status) VALUES (:name, :code, 0, :tally, 1)');
         $insert->execute([
             'name' => $groupName ?: $groupCode,
             'code' => $groupCode,

@@ -120,6 +120,28 @@ function addAccessEntries(array $modules, $roleId = 1, $access = 'all') {
     return true;
 }
 
+function ensureColumnExists(string $table, string $column, string $definition): bool {
+    $db = Database::getInstance()->getConnection();
+    $stmt = $db->prepare('SHOW COLUMNS FROM `' . $table . '` LIKE ?');
+    $stmt->execute([$column]);
+    if ($stmt->fetch(PDO::FETCH_ASSOC)) {
+        return false;
+    }
+    $db->exec('ALTER TABLE `' . $table . '` ADD COLUMN `' . $column . '` ' . $definition);
+    return true;
+}
+
+function dropColumnIfExists(string $table, string $column): bool {
+    $db = Database::getInstance()->getConnection();
+    $stmt = $db->prepare('SHOW COLUMNS FROM `' . $table . '` LIKE ?');
+    $stmt->execute([$column]);
+    if (!$stmt->fetch(PDO::FETCH_ASSOC)) {
+        return false;
+    }
+    $db->exec('ALTER TABLE `' . $table . '` DROP COLUMN `' . $column . '`');
+    return true;
+}
+
 function builtinTaxationSchemas(): array {
     return [
         [
@@ -542,6 +564,26 @@ if ($accountingEnabled) {
     echo "Done\n";
 } else {
     echo "Accounting module disabled via master_settings.json. Skipping...\n";
+}
+
+try {
+    $addedVendorCol = ensureColumnExists('bills', 'vendor_id', 'INT NULL DEFAULT NULL AFTER `org_id`');
+    if ($addedVendorCol) {
+        echo "Ensured bills.vendor_id column... ";
+        $db = Database::getInstance()->getConnection();
+        $db->exec('UPDATE bills SET vendor_id = consignee_id WHERE (vendor_id IS NULL OR vendor_id = 0) AND consignee_id IS NOT NULL');
+        echo "Done\n";
+    }
+    $addedOrgBankOrg = ensureColumnExists('org_bank_details', 'org_id', 'INT NULL DEFAULT NULL AFTER `id`');
+    if ($addedOrgBankOrg) {
+        echo "Ensured org_bank_details.org_id column... Done\n";
+    }
+    $droppedAccountGroupOrg = dropColumnIfExists('account_groups', 'org_id');
+    if ($droppedAccountGroupOrg) {
+        echo "Dropped account_groups.org_id column... Done\n";
+    }
+} catch (Throwable $e) {
+    echo 'Warning: Unable to ensure bills.vendor_id column (' . $e->getMessage() . ")\n";
 }
 
 if (!empty($pendingAccessModules) && accessTableExists()) {

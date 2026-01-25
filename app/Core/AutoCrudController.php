@@ -49,137 +49,164 @@ class AutoCrudController extends Controller {
     public function index() {
         if (!AccessControl::can($this->table, 'index')) {
             http_response_code(403);
-            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
-            $this->render('layout', ['content' => $php_errormsg]);
+            $content = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $content]);
             exit;
         }
-        // If schema['list'] is set to 'dynamic', redirect to dynamic()
-        if (($this->schema['list'] ?? 'index') === 'dynamic') {
-            return $this->dynamic();
+
+        if (($this->schema['list'] ?? '') === 'dynamic') {
+            $this->dynamic();
+            return;
         }
-        $whereClause = $this->schemaHasField('is_deleted') ? ' WHERE is_deleted = 0' : '';
-        $stmt = $this->model->db->query('SELECT * FROM ' . $this->table . $whereClause);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $rows = $this->fetchListingRows();
         $content = $this->renderTable($rows);
+
+        if ($this->shouldUseModalForms() && $this->isModalRequest()) {
+            echo $content;
+            return;
+        }
+
         $this->render('layout', ['content' => $content]);
     }
 
     public function dynamic() {
         if (!AccessControl::can($this->table, 'index')) {
             http_response_code(403);
-            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
-            $this->render('layout', ['content' => $php_errormsg]);
+            $content = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $content]);
             exit;
         }
-        $whereClause = $this->schemaHasField('is_deleted') ? ' WHERE is_deleted = 0' : '';
-        $stmt = $this->model->db->query('SELECT * FROM ' . $this->table . $whereClause);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
-        $perPage = isset($_GET['perPage']) ? (int)$_GET['perPage'] : 10;
-        $search = isset($_GET['search']) ? $_GET['search'] : '';
-        $content = $this->renderDynamicTable($rows, $page, $perPage, $search);
-        $this->render('layout', ['content' => $content]);
-    }
 
-    public function show($id) {
-        if (!AccessControl::can($this->table, 'show')) {
-            http_response_code(403);
-            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
-            $this->render('layout', ['content' => $php_errormsg]);
-            exit;
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = (int) ($_GET['perPage'] ?? 10);
+        $allowedPerPage = [10, 25, 50, 100];
+        if (!in_array($perPage, $allowedPerPage, true)) {
+            $perPage = 10;
         }
-        $sql = 'SELECT * FROM ' . $this->table . ' WHERE id = ?';
-        $params = [$id];
-        if ($this->schemaHasField('is_deleted')) {
-            $sql .= ' AND is_deleted = 0';
-        }
-        $stmt = $this->model->db->prepare($sql);
-        $stmt->execute($params);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($row) {
-            $content = $this->renderTable([$row]);
-        } else {
-            $content = '<div class="alert alert-warning">Record not found.</div>';
-        }
+        $search = trim((string) ($_GET['search'] ?? ''));
+
+        $rows = $this->fetchListingRows();
+        $content = $this->renderDynamicTable($rows, $page, $perPage, $search);
+
         $this->render('layout', ['content' => $content]);
     }
 
     public function create() {
         if (!AccessControl::can($this->table, 'create')) {
             http_response_code(403);
-            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
-            $this->render('layout', ['content' => $php_errormsg]);
-            exit; // Prevent further execution
+            $content = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $content]);
+            exit;
         }
+
         $form = FormBuilder::build($this->schema);
+
         if ($this->shouldUseModalForms() && $this->isModalRequest()) {
             echo $form;
             return;
         }
+
         $this->render('layout', ['content' => $form]);
     }
 
-    public function store($data) {
+    public function store($data = []) {
         if (!AccessControl::can($this->table, 'store')) {
             http_response_code(403);
-            $php_errormsg = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
-            $this->render('layout', ['content' => $php_errormsg]);
+            $content = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $content]);
             exit;
         }
+
+        if (!is_array($data)) {
+            $data = $_POST;
+        }
+
         $data = $this->prepareTaxIntegrationRequest($data);
         $data = $this->mergeUploadedFiles($data);
         $insertData = $this->buildInsertPayload($data);
         if (empty($insertData)) {
             $this->redirectToIndex();
         }
+
         $columns = array_keys($insertData);
-        $placeholders = implode(',', array_fill(0, count($columns), '?'));
         $columnSql = implode(',', array_map(function ($col) {
             return '`' . $col . '`';
         }, $columns));
-        $sql = 'INSERT INTO ' . $this->table . ' (' . $columnSql . ') VALUES (' . $placeholders . ')';
+        $placeholders = implode(',', array_fill(0, count($columns), '?'));
+        $sql = 'INSERT INTO `' . $this->table . '` (' . $columnSql . ') VALUES (' . $placeholders . ')';
         $stmt = $this->model->db->prepare($sql);
         $stmt->execute(array_values($insertData));
-        $newId = (int) $this->model->db->lastInsertId();
-        if ($newId > 0) {
-            $this->syncAccountsIntegration($newId);
-            $this->syncHasManyRelations($newId, $data);
-            if ($this->taxIntegrationActive) {
-                TaxEngine::persistLines($this->model->db, $this->schema, $newId, $this->pendingTaxLines, $this->currentUserId());
-            }
-            $this->syncVoucherIntegration($newId, $this->currentUserId());
-            $recordForApproval = $this->fetchRecordById($newId) ?? array_merge($insertData, ['id' => $newId]);
+        $rowId = (int) $this->model->db->lastInsertId();
+
+        $this->syncAccountsIntegration($rowId);
+        $this->syncHasManyRelations($rowId, $data);
+        if ($this->taxIntegrationActive) {
+            TaxEngine::persistLines($this->model->db, $this->schema, $rowId, $this->pendingTaxLines, $this->currentUserId());
+        }
+        $this->syncVoucherIntegration($rowId, $this->currentUserId());
+        $recordForApproval = $this->fetchRecordById($rowId);
+        if ($recordForApproval) {
             ApprovalEngine::syncMatrix($this->model->db, $this->schema, $recordForApproval, $this->currentUserId());
         }
-        if ($newId > 0 && $this->table === 'organisations') {
-            AccountingModule::bootstrapOrganisation($newId);
-        }
+
         if ($this->isQuickCreateRequest()) {
-            $this->respondQuickCreateSuccess($newId);
+            $this->respondQuickCreateSuccess($rowId);
+            return;
         }
+
         $this->redirectToIndex();
+    }
+
+    public function show($id) {
+        if (!AccessControl::can($this->table, 'show')) {
+            http_response_code(403);
+            $content = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $content]);
+            exit;
+        }
+
+        $record = $this->fetchRecordById((int) $id);
+        if (!$record) {
+            http_response_code(404);
+            $content = '<div class="alert alert-warning m-4">Record not found.</div>';
+            $this->render('layout', ['content' => $content]);
+            return;
+        }
+
+        $content = $this->renderRecordView($record);
+
+        if ($this->shouldUseModalForms() && $this->isModalRequest()) {
+            echo $content;
+            return;
+        }
+
+        $this->render('layout', ['content' => $content]);
     }
 
     public function edit($id) {
         if (!AccessControl::can($this->table, 'edit')) {
             http_response_code(403);
-             $php_errormsg = '<div class="alert alert-danger m-4">Access denied to Edit action.</div>';
-            $this->render('layout', ['content' => $php_errormsg]);
-            exit; // Prevent further execution
+            $content = '<div class="alert alert-danger m-4">Access denied to this action.</div>';
+            $this->render('layout', ['content' => $content]);
+            exit;
         }
-        $sql = 'SELECT * FROM ' . $this->table . ' WHERE id = ?';
-        $params = [$id];
-        if ($this->schemaHasField('is_deleted')) {
-            $sql .= ' AND is_deleted = 0';
+
+        $record = $this->fetchRecordById((int) $id);
+        if (!$record) {
+            http_response_code(404);
+            $content = '<div class="alert alert-warning m-4">Record not found.</div>';
+            $this->render('layout', ['content' => $content]);
+            return;
         }
-        $stmt = $this->model->db->prepare($sql);
-        $stmt->execute($params);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        $form = FormBuilder::build($this->schema, $row);
+
+        $form = FormBuilder::build($this->schema, $record);
+
         if ($this->shouldUseModalForms() && $this->isModalRequest()) {
             echo $form;
             return;
         }
+
         $this->render('layout', ['content' => $form]);
     }
 
@@ -306,7 +333,8 @@ class AutoCrudController extends Controller {
 
     public function bulkPayment(): void
     {
-        if ($this->table !== 'bills') {
+        $meta = $this->getPaymentSourceMeta();
+        if ($meta === null) {
             http_response_code(404);
             echo 'Action not available.';
             return;
@@ -322,18 +350,20 @@ class AutoCrudController extends Controller {
             return;
         }
 
-        $billIds = [];
-        $rawIds = $_POST['bill_ids'] ?? '';
+        $recordIds = [];
+        $rawIds = $_POST['record_ids'] ?? ($_POST['bill_ids'] ?? '');
         $candidates = is_array($rawIds) ? $rawIds : (preg_split('/[,\s]+/', (string) $rawIds) ?: []);
         foreach ($candidates as $candidate) {
             $id = (int) $candidate;
             if ($id > 0) {
-                $billIds[$id] = $id;
+                $recordIds[$id] = $id;
             }
         }
-        $billIds = array_values($billIds);
-        if (empty($billIds)) {
-            $this->redirectAfterBulkPayment('error', 'Select at least one bill.');
+        $recordIds = array_values($recordIds);
+        $recordLabel = $meta['label'] ?? 'record';
+        $pluralLabel = $meta['plural_label'] ?? ($recordLabel . 's');
+        if (empty($recordIds)) {
+            $this->redirectAfterBulkPayment('error', 'Select at least one ' . $recordLabel . '.');
         }
 
         $firmId = (int) ($_POST['firm_id'] ?? 0);
@@ -346,20 +376,20 @@ class AutoCrudController extends Controller {
             foreach ($paymentSchema['fields']['payment_type']['options'] as $opt) {
                 if (is_array($opt)) {
                     $value = $opt['value'] ?? null;
-                    $label = $opt['label'] ?? $value;
                 } else {
                     $value = $opt;
-                    $label = $opt;
                 }
                 if ($value !== null) {
-                    $typeOptions[(string) $value] = (string) $label;
+                    $typeOptions[(string) $value] = (string) ($opt['label'] ?? $value);
                 }
             }
         }
         if (empty($typeOptions)) {
             $typeOptions = ['bill_payment' => 'Bill Payment'];
         }
-        $paymentType = (string) ($_POST['payment_type'] ?? array_key_first($typeOptions));
+        $defaultType = $meta['default_payment_type'] ?? array_key_first($typeOptions);
+        $paymentType = $defaultType !== null && isset($typeOptions[$defaultType]) ? $defaultType : array_key_first($typeOptions);
+        $paymentType = (string) ($_POST['payment_type'] ?? $paymentType);
         if (!isset($typeOptions[$paymentType])) {
             $paymentType = array_key_first($typeOptions);
         }
@@ -375,43 +405,61 @@ class AutoCrudController extends Controller {
             $this->redirectAfterBulkPayment('error', 'Please complete all payment details.');
         }
 
-        $placeholders = implode(',', array_fill(0, count($billIds), '?'));
-        $sql = 'SELECT id, consignee_id, net_payable FROM ' . $this->table . ' WHERE id IN (' . $placeholders . ')';
+        $placeholders = implode(',', array_fill(0, count($recordIds), '?'));
+        $vendorColumn = $meta['vendor_field'] ?? 'vendor_id';
+        $legacyVendor = $meta['vendor_fallback_field'] ?? null;
+        $amountColumn = $meta['amount_field'] ?? '';
+        $selectedColumns = ['id'];
+        $selectedColumns[] = '`' . $vendorColumn . '` AS vendor_primary';
+        if ($legacyVendor) {
+            $selectedColumns[] = '`' . $legacyVendor . '` AS vendor_fallback';
+        }
+        if ($amountColumn !== '') {
+            $selectedColumns[] = '`' . $amountColumn . '` AS payable_amount';
+        }
+        $sql = 'SELECT ' . implode(',', $selectedColumns) . ' FROM ' . $this->table . ' WHERE id IN (' . $placeholders . ')';
         if ($this->schemaHasField('is_deleted')) {
             $sql .= ' AND (is_deleted = 0 OR is_deleted IS NULL)';
         }
         $stmt = $this->model->db->prepare($sql);
-        $stmt->execute($billIds);
-        $bills = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        if (count($bills) !== count($billIds)) {
-            $this->redirectAfterBulkPayment('error', 'Some bills could not be loaded.');
+        $stmt->execute($recordIds);
+        $records = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($records) !== count($recordIds)) {
+            $this->redirectAfterBulkPayment('error', 'Some ' . $pluralLabel . ' could not be loaded.');
         }
 
         $userId = $this->currentUserId();
-        $columns = ['firm_id', 'company_id', 'vendor_id', 'bill_id', 'amount', 'payment_date', 'payment_mode', 'payment_type', 'payment_ref_no', 'remark', 'createdby', 'updatedby'];
+        $columns = ['firm_id', 'company_id', 'vendor_id', 'bill_id', 'purchase_id', 'amount', 'payment_date', 'payment_mode', 'payment_type', 'payment_ref_no', 'remark', 'createdby', 'updatedby'];
         $columnSql = implode(',', array_map(function ($col) {
             return '`' . $col . '`';
         }, $columns));
         $valuePlaceholders = implode(',', array_fill(0, count($columns), '?'));
         $insertSql = 'INSERT INTO payments (' . $columnSql . ') VALUES (' . $valuePlaceholders . ')';
         $insertStmt = $this->model->db->prepare($insertSql);
+        $paymentForeignKey = $meta['payment_fk'] ?? 'bill_id';
 
         try {
             $this->model->db->beginTransaction();
-            foreach ($bills as $bill) {
-                $vendorId = $vendorOverride > 0 ? $vendorOverride : (int) ($bill['consignee_id'] ?? 0);
+            foreach ($records as $record) {
+                $vendorId = $vendorOverride > 0 ? $vendorOverride : (int) ($record['vendor_primary'] ?? 0);
+                if ($vendorId <= 0 && $legacyVendor) {
+                    $vendorId = (int) ($record['vendor_fallback'] ?? 0);
+                }
                 if ($vendorId <= 0) {
-                    throw new RuntimeException('Vendor missing for bill #' . ($bill['id'] ?? '?'));
+                    throw new RuntimeException('Vendor missing for ' . $recordLabel . ' #' . ($record['id'] ?? '?'));
                 }
-                $amount = $amountOverride > 0 ? $amountOverride : (float) ($bill['net_payable'] ?? 0);
+                $amount = $amountOverride > 0 ? $amountOverride : (float) ($record['payable_amount'] ?? 0);
                 if ($amount <= 0) {
-                    throw new RuntimeException('Amount unavailable for bill #' . ($bill['id'] ?? '?'));
+                    throw new RuntimeException('Amount unavailable for ' . $recordLabel . ' #' . ($record['id'] ?? '?'));
                 }
+                $billRef = $paymentForeignKey === 'bill_id' ? (int) $record['id'] : null;
+                $purchaseRef = $paymentForeignKey === 'purchase_id' ? (int) $record['id'] : null;
                 $payload = [
                     $firmId,
                     $companyId,
                     $vendorId,
-                    (int) $bill['id'],
+                    $billRef,
+                    $purchaseRef,
                     $amount,
                     $paymentDate,
                     $paymentMode,
@@ -432,7 +480,7 @@ class AutoCrudController extends Controller {
             $this->redirectAfterBulkPayment('error', $message);
         }
 
-        $this->redirectAfterBulkPayment('success', '', count($bills));
+        $this->redirectAfterBulkPayment('success', '', count($records));
     }
 
     protected function redirectAfterBulkPayment(string $status, string $message = '', int $count = 0): void
@@ -451,6 +499,106 @@ class AutoCrudController extends Controller {
         }
         header('Location: ' . $query);
         exit;
+    }
+
+    protected function renderRecordView(array $record): string
+    {
+        $modelParam = $_GET['model'] ?? $this->table;
+        $modelEsc = htmlspecialchars($modelParam, ENT_QUOTES);
+        $title = $this->schema['caption'] ?? ucfirst($modelParam);
+        $relationMaps = $this->buildRelationMappings();
+        $auditFields = array_values(array_intersect(['createdby', 'updatedby'], array_keys($record)));
+        $userMap = $this->buildUserNameMap([$record], $auditFields);
+
+        $rowsHtml = '';
+        foreach ($this->schema['fields'] as $field => $meta) {
+            if (!array_key_exists($field, $record)) {
+                continue;
+            }
+            $label = $meta['caption'] ?? ucfirst(str_replace('_', ' ', $field));
+            $value = $record[$field];
+            if (isset($relationMaps[$field])) {
+                $relationMeta = $relationMaps[$field];
+                $value = $this->formatRelationValue($relationMeta['type'], $value, $relationMeta['options']);
+            } elseif (in_array($field, $auditFields, true)) {
+                $value = $this->formatUserReference($value, $userMap);
+            } else {
+                $value = $this->formatFieldDisplayValue($field, $value);
+            }
+
+            if ($field === 'status' && $this->schemaHasField('status')) {
+                $display = $this->formatStatusBadge($record[$field] ?? null);
+            } else {
+                $stringValue = (string) $value;
+                $display = $stringValue === ''
+                    ? '<span class="text-muted">—</span>'
+                    : nl2br(htmlspecialchars($stringValue, ENT_QUOTES), false);
+            }
+
+            $rowsHtml .= '<tr><th scope="row" class="w-25 text-muted">'
+                . htmlspecialchars($label, ENT_QUOTES)
+                . '</th><td>' . $display . '</td></tr>';
+        }
+
+        if ($rowsHtml === '') {
+            $rowsHtml = '<tr><td colspan="2" class="text-center text-muted py-4">No details available.</td></tr>';
+        }
+
+        $recordId = htmlspecialchars((string) ($record['id'] ?? ''), ENT_QUOTES);
+        $backLink = '?model=' . $modelEsc . '&action=index';
+        $html = '<div class="row">';
+        $html .= '<div class="col-12 col-xl-10 mx-auto">';
+        $html .= '<div class="card border-0 shadow-sm">';
+        $html .= '<div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">';
+        $html .= '<div><p class="fs-xs text-uppercase text-muted mb-1">Details</p><h4 class="card-title mb-0">'
+            . htmlspecialchars($title, ENT_QUOTES) . '</h4></div>';
+        $html .= '<div class="d-flex gap-2">';
+        $html .= '<a href="' . htmlspecialchars($backLink, ENT_QUOTES) . '" class="btn btn-ghost-secondary">Back</a>';
+        if (AccessControl::can($this->table, 'edit') && !empty($record['id'])) {
+            $editLink = '?model=' . $modelEsc . '&action=edit&id=' . $recordId;
+            $html .= '<a href="' . htmlspecialchars($editLink, ENT_QUOTES) . '" class="btn btn-primary">Edit</a>';
+        }
+        $html .= '</div></div>';
+        $html .= '<div class="card-body p-0">';
+        $html .= '<div class="table-responsive"><table class="table mb-0">';
+        $html .= $rowsHtml;
+        $html .= '</table></div>';
+        $html .= '</div></div></div></div>';
+        return $html;
+    }
+
+    protected function fetchListingRows(): array
+    {
+        $conditions = [];
+        if ($this->schemaHasField('is_deleted')) {
+            $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        $sql = 'SELECT * FROM `' . $this->table . '`';
+        if (!empty($conditions)) {
+            $sql .= ' WHERE ' . implode(' AND ', $conditions);
+        }
+        $sql .= ' ' . $this->buildDefaultOrderClause();
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute();
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    protected function buildDefaultOrderClause(): string
+    {
+        $orderSpec = $this->schema['order'] ?? $this->schema['order_by'] ?? null;
+        if (is_string($orderSpec) && trim($orderSpec) !== '') {
+            $sanitized = trim(preg_replace('/[^a-z0-9_,\s`.-]/i', '', $orderSpec));
+            if ($sanitized !== '') {
+                return 'ORDER BY ' . $sanitized;
+            }
+        }
+        if ($this->schemaHasField('updated')) {
+            return 'ORDER BY `updated` DESC';
+        }
+        if ($this->schemaHasField('created')) {
+            return 'ORDER BY `created` DESC';
+        }
+        return 'ORDER BY `id` DESC';
     }
 
     // Basic table rendering with Steex orders-table styling
@@ -610,11 +758,13 @@ class AutoCrudController extends Controller {
         $showAuditColumn = !empty($auditColumns);
         $hasStatusField = $this->schemaHasField('status');
         $isBillsModule = ($this->table === 'bills');
+        $paymentSourceMeta = $this->getPaymentSourceMeta();
+        $bulkPaymentUiEnabled = $paymentSourceMeta && method_exists($this, 'buildBulkPaymentModal');
         $showReimbursementFilter = $isBillsModule && $this->schemaHasField('is_reimbursement');
         $reimbursementFilter = $showReimbursementFilter ? ($_GET['reimbursement'] ?? '') : '';
-        $bulkPaymentState = $isBillsModule ? ($_GET['bulk_payment'] ?? '') : '';
-        $bulkPaymentMessage = $isBillsModule ? ($_GET['bulk_payment_message'] ?? '') : '';
-        $bulkPaymentCount = $isBillsModule ? (int) ($_GET['bulk_payment_count'] ?? 0) : 0;
+        $bulkPaymentState = $bulkPaymentUiEnabled ? ($_GET['bulk_payment'] ?? '') : '';
+        $bulkPaymentMessage = $bulkPaymentUiEnabled ? ($_GET['bulk_payment_message'] ?? '') : '';
+        $bulkPaymentCount = $bulkPaymentUiEnabled ? (int) ($_GET['bulk_payment_count'] ?? 0) : 0;
 
         if (isset($_GET['columns'])) {
             $submitted = is_array($_GET['columns']) ? $_GET['columns'] : explode(',', $_GET['columns']);
@@ -757,7 +907,7 @@ class AutoCrudController extends Controller {
         $html .= '</div>';
         $html .= '</div>';
         $html .= '</form>';
-        if ($isBillsModule) {
+        if ($bulkPaymentUiEnabled) {
             $html .= '<button type="button" class="btn btn-warning" id="bulkPaymentTrigger" data-bs-toggle="modal" data-bs-target="#bulkPaymentModal" disabled><i class="bi bi-cash-coin align-baseline me-1"></i>Record Payment</button>';
         }
         $html .= '<a href="?model=' . $modelEsc . '&action=create" class="btn btn-primary"><i class="bi bi-plus-circle align-baseline me-1"></i>Create</a>';
@@ -765,7 +915,7 @@ class AutoCrudController extends Controller {
         $html .= '</div>';
 
         $html .= '<div class="card-body">';
-        if ($isBillsModule && $bulkPaymentState !== '') {
+        if ($bulkPaymentUiEnabled && $bulkPaymentState !== '') {
             $alertType = $bulkPaymentState === 'success' ? 'success' : 'danger';
             if ($bulkPaymentState === 'success' && $bulkPaymentMessage === '' && $bulkPaymentCount > 0) {
                 $bulkPaymentMessage = $bulkPaymentCount . ' payment' . ($bulkPaymentCount === 1 ? '' : 's') . ' recorded successfully.';
@@ -812,9 +962,14 @@ class AutoCrudController extends Controller {
                 $html .= '<tr>';
                 $rowId = htmlspecialchars((string) $row['id'], ENT_QUOTES);
                 $checkboxAttrs = ' value="' . $rowId . '"';
-                if ($isBillsModule) {
-                    $amount = isset($row['net_payable']) ? (float) $row['net_payable'] : 0;
-                    $checkboxAttrs .= ' data-bill-amount="' . htmlspecialchars(number_format($amount, 2, '.', ''), ENT_QUOTES) . '"';
+                if ($paymentSourceMeta && !empty($paymentSourceMeta['amount_field'])) {
+                    $amountField = $paymentSourceMeta['amount_field'];
+                    $amount = isset($row[$amountField]) ? (float) $row[$amountField] : 0;
+                    $formattedAmount = htmlspecialchars(number_format($amount, 2, '.', ''), ENT_QUOTES);
+                    $checkboxAttrs .= ' data-payment-amount="' . $formattedAmount . '"';
+                    if ($this->table === 'bills') {
+                        $checkboxAttrs .= ' data-bill-amount="' . $formattedAmount . '"';
+                    }
                 }
                 $html .= '<td><div class="form-check"><input class="form-check-input" type="checkbox" data-crud-check' . $checkboxAttrs . '><label class="form-check-label"></label></div></td>';
                 $html .= '<td class="text-end">';
@@ -827,6 +982,12 @@ class AutoCrudController extends Controller {
                     $toggleLabel = $isActive ? 'Disable' : 'Enable';
                     $toggleIcon = $isActive ? 'ph-power' : 'ph-check-circle';
                     $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=toggleStatus&id=' . $rowId . '&value=' . $toggleValue . '"><i class="' . $toggleIcon . ' me-2"></i>' . $toggleLabel . '</a>';
+                }
+                if ($paymentSourceMeta && AccessControl::can('payments', 'create')) {
+                    $paymentLink = $this->buildSinglePaymentLink($row, $paymentSourceMeta);
+                    if ($paymentLink !== null) {
+                        $html .= '<a class="dropdown-item" href="' . htmlspecialchars($paymentLink, ENT_QUOTES) . '"><i class="ph-currency-circle-dollar me-2"></i>Record Payment</a>';
+                    }
                 }
                 $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=show&id=' . $rowId . '"><i class="ph-eye me-2"></i>View</a>';
                 $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=edit&id=' . $rowId . '"><i class="ph-pencil me-2"></i>Edit</a>';
@@ -894,7 +1055,7 @@ class AutoCrudController extends Controller {
     var list=document.getElementById("dynamicCrudList");if(list&&!list.dataset.selectReady){list.dataset.selectReady="1";var master=list.querySelector("[data-crud-check-all]");var children=list.querySelectorAll("[data-crud-check]");if(master){master.addEventListener("change",function(){children.forEach(function(cb){cb.checked=master.checked;try{cb.dispatchEvent(new Event("change",{bubbles:true}));}catch(e){var evt=document.createEvent("Event");evt.initEvent("change",true,true);cb.dispatchEvent(evt);}});});}
     children.forEach(function(cb){cb.addEventListener("change",function(){if(!cb.checked&&master){master.checked=false;}});});if(window.bootstrap){list.querySelectorAll(\'[data-bs-toggle="tooltip"]\').forEach(function(el){new bootstrap.Tooltip(el);});}}})();</script>';
 
-        if ($isBillsModule) {
+        if ($bulkPaymentUiEnabled) {
             if (method_exists($this, 'buildBulkPaymentModal')) {
                 $html .= $this->buildBulkPaymentModal($modelParam);
             }
@@ -904,6 +1065,59 @@ class AutoCrudController extends Controller {
         }
 
         return $html;
+    }
+
+    protected function buildSinglePaymentLink(array $row, array $meta): ?string
+    {
+        $rowId = (int) ($row['id'] ?? 0);
+        if ($rowId <= 0) {
+            return null;
+        }
+        $sourceTable = $meta['table'] ?? $this->table;
+        if (!is_string($sourceTable) || $sourceTable === '') {
+            return null;
+        }
+        $query = http_build_query([
+            'model' => 'payments',
+            'action' => 'create',
+            'source_table' => $sourceTable,
+            'source_id' => $rowId,
+        ]);
+        return '?' . $query;
+    }
+
+    protected function getPaymentSourceMeta(): ?array
+    {
+        return $this->paymentSourceMetaFor($this->table);
+    }
+
+    protected function paymentSourceMetaFor(string $table): ?array
+    {
+        switch ($table) {
+            case 'bills':
+                return [
+                    'table' => 'bills',
+                    'label' => 'bill',
+                    'plural_label' => 'bills',
+                    'amount_field' => 'net_payable',
+                    'vendor_field' => 'vendor_id',
+                    'vendor_fallback_field' => 'consignee_id',
+                    'payment_fk' => 'bill_id',
+                    'default_payment_type' => 'bill_payment',
+                ];
+            case 'purchases':
+                return [
+                    'table' => 'purchases',
+                    'label' => 'purchase',
+                    'plural_label' => 'purchases',
+                    'amount_field' => 'total_payable',
+                    'vendor_field' => 'vendor_id',
+                    'payment_fk' => 'purchase_id',
+                    'default_payment_type' => 'bill_payment',
+                ];
+            default:
+                return null;
+        }
     }
 
     public function relationDetails(): void
@@ -1000,7 +1214,7 @@ class AutoCrudController extends Controller {
             if (!in_array($relationType, ['belongsto', 'hasmany'], true)) {
                 continue;
             }
-            $options = $this->loadRelationOptions($props['model']);
+            $options = $this->loadRelationOptions($props);
             $mappings[$field] = [
                 'type' => $relationType,
                 'options' => $options,
@@ -1009,17 +1223,27 @@ class AutoCrudController extends Controller {
         return $mappings;
     }
 
-    protected function loadRelationOptions(string $table): array
+    protected function loadRelationOptions(array $props): array
     {
         static $cache = [];
-        $tableKey = strtolower($table);
-        if (isset($cache[$tableKey])) {
-            return $cache[$tableKey];
+        $table = $props['model'] ?? '';
+        if ($table === '') {
+            return [];
+        }
+        $optionTextRaw = (string) ($props['option_text'] ?? '');
+        $valueColumn = trim((string) ($props['option_value'] ?? 'id'));
+        if ($valueColumn === '' || !preg_match('/^[a-zA-Z0-9_]+$/', $valueColumn) || !$this->relationHasColumn($table, $valueColumn)) {
+            $valueColumn = 'id';
+        }
+        $cacheKey = strtolower($table) . '|' . strtolower($valueColumn) . '|' . strtolower($optionTextRaw);
+        if (isset($cache[$cacheKey])) {
+            return $cache[$cacheKey];
         }
 
         require_once __DIR__ . '/Database.php';
         $pdo = Database::getInstance()->getConnection();
-        $labelColumn = $this->resolveRelationLabelColumn($table);
+        $labelColumns = $this->resolveRelationLabelColumnsList($table, $optionTextRaw);
+        $columnsToSelect = array_unique(array_merge([$valueColumn], $labelColumns));
 
         $conditions = [];
         if ($this->relationHasColumn($table, 'is_deleted')) {
@@ -1029,18 +1253,38 @@ class AutoCrudController extends Controller {
             $conditions[] = '(status = 1 OR status IS NULL)';
         }
 
-        $sql = 'SELECT id, `' . $labelColumn . '` AS label FROM `' . $table . '`';
+        $selectParts = array_map(static function ($column) {
+            return '`' . $column . '`';
+        }, $columnsToSelect);
+        $sql = 'SELECT ' . implode(', ', $selectParts) . ' FROM `' . $table . '`';
         if (!empty($conditions)) {
             $sql .= ' WHERE ' . implode(' AND ', $conditions);
         }
-        $sql .= ' ORDER BY `' . $labelColumn . '`';
+        $orderColumns = array_map(static function ($column) {
+            return '`' . $column . '`';
+        }, $labelColumns);
+        if (!empty($orderColumns)) {
+            $sql .= ' ORDER BY ' . implode(', ', $orderColumns);
+        }
         $stmt = $pdo->query($sql);
         $options = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $options[$row['id']] = $row['label'];
+            $value = $row[$valueColumn] ?? null;
+            if ($value === null || $value === '') {
+                continue;
+            }
+            $labelParts = [];
+            foreach ($labelColumns as $column) {
+                $part = trim((string) ($row[$column] ?? ''));
+                if ($part !== '') {
+                    $labelParts[] = $part;
+                }
+            }
+            $label = $labelParts ? implode(' - ', $labelParts) : (string) $value;
+            $options[(string) $value] = $label;
         }
 
-        return $cache[$tableKey] = $options;
+        return $cache[$cacheKey] = $options;
     }
 
     protected function relationHasColumn(string $table, string $column): bool
@@ -1963,6 +2207,38 @@ class AutoCrudController extends Controller {
         $contents = file_get_contents($path);
         $decoded = json_decode($contents, true);
         return $cache[$key] = (is_array($decoded) ? $decoded : null);
+    }
+
+    protected function resolveRelationLabelColumnsList(string $table, string $optionText = ''): array
+    {
+        $custom = $this->filterRequestedRelationColumns($table, $optionText);
+        if (!empty($custom)) {
+            return $custom;
+        }
+        return [$this->resolveRelationLabelColumn($table)];
+    }
+
+    protected function filterRequestedRelationColumns(string $table, string $optionText): array
+    {
+        $optionText = trim($optionText);
+        if ($optionText === '') {
+            return [];
+        }
+        $requested = array_filter(array_map('trim', explode(',', $optionText)), 'strlen');
+        if (empty($requested)) {
+            return [];
+        }
+        $valid = [];
+        foreach ($requested as $column) {
+            if (!preg_match('/^[a-zA-Z0-9_]+$/', $column)) {
+                continue;
+            }
+            if (!$this->relationHasColumn($table, $column)) {
+                continue;
+            }
+            $valid[] = $column;
+        }
+        return $valid;
     }
 
     protected function resolveRelationLabelColumn($table) {

@@ -5,10 +5,30 @@
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Bill ID", "form": false, "list": false },
-    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Company" },
-    "consignee_id": {
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
+    "vendor_id": {
       "type": "int",
       "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
+      "model": "vendors",
+      "caption": "Vendor",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Vendor details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    }, "consignee_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
       "model": "vendors",
       "caption": "Consignee",
       "detail_panel": {
@@ -28,6 +48,7 @@
     "buyer_id": {
       "type": "int",
       "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
       "model": "vendors",
       "caption": "Buyer",
       "detail_panel": {

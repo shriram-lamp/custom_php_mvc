@@ -10,10 +10,6 @@
             "primary": true,
             "caption": "Id"
         },
-        "org_id": {
-            "type": "int",
-            "caption": "Org Id"
-        },
         "name": {
             "type": "varchar",
             "length": 255,

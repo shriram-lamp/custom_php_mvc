@@ -7,6 +7,7 @@ class AccessControl {
     protected static $accesspermissions = [
         'view' =>  [
             'index' => true,
+            'dynamic' => true,
             'show' => true,
             'create' => false,
             'store' => false,
@@ -20,6 +21,7 @@ class AccessControl {
         ],
         'create' =>  [
             'index' => true,
+            'dynamic' => true,
             'show' => true,
             'create' => true,
             'store' => true,
@@ -35,6 +37,7 @@ class AccessControl {
         ],
         'edit' =>  [
             'index' => true,
+            'dynamic' => true,
             'show' => true,
             'create' => true,
             'store' => true,
@@ -50,6 +53,7 @@ class AccessControl {
         ],
         'delete' =>  [
             'index' => true,
+            'dynamic' => true,
             'show' => true,
             'create' => false,
             'store' => false,
@@ -65,6 +69,7 @@ class AccessControl {
         ],
         'all' =>  [
             'index' => true,
+            'dynamic' => true,
             'show' => true,
             'create' => true,
             'store' => true,

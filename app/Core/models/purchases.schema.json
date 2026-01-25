@@ -5,8 +5,28 @@
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Purchase ID", "form": false, "list": false },
-    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Organisation" },
-    "vendor_id": { "type": "int", "relation": "belongsTo", "model": "vendors", "caption": "Vendor" },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
+    "vendor_id": { "type": "int", "relation": "belongsTo","option_text": "company_name,company_gst", "model": "vendors", "caption": "Vendor" }, 
+    "consignee_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
+      "model": "vendors",
+      "caption": "Consignee",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Consignee details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    },
     "purchase_head": {
       "type": "int",
       "relation": "belongsTo",

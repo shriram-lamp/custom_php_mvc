@@ -9,6 +9,7 @@
     "vendor_id": {
       "type": "int",
       "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
       "model": "vendors",
       "caption": "Vendor",
       "detail_panel": {
@@ -27,6 +28,7 @@
     }, "consignee_id": {
       "type": "int",
       "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
       "model": "vendors",
       "caption": "Consignee",
       "detail_panel": {
@@ -46,6 +48,7 @@
     "buyer_id": {
       "type": "int",
       "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
       "model": "vendors",
       "caption": "Buyer",
       "detail_panel": {

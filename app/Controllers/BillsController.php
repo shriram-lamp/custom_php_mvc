@@ -39,7 +39,7 @@ class BillsController extends AutoCrudController
                         <div class="modal-body">
                             <input type="hidden" name="model" value="<?= htmlspecialchars($modelParam, ENT_QUOTES) ?>">
                             <input type="hidden" name="redirect_action" value="dynamic">
-                            <input type="hidden" name="bill_ids" id="bulkPaymentBillIds" value="">
+                            <input type="hidden" name="record_ids" id="bulkPaymentRecordIds" value="">
 
                             <div class="alert alert-info d-flex justify-content-between align-items-center">
                                 <div><strong data-bulk-modal-count>0</strong> bills selected</div>
@@ -142,7 +142,7 @@ class BillsController extends AutoCrudController
     var modal=document.getElementById('bulkPaymentModal');
     var trigger=document.getElementById('bulkPaymentTrigger');
     if(!list||!modal||!trigger){return;}
-    var idsInput=document.getElementById('bulkPaymentBillIds');
+    var idsInput=document.getElementById('bulkPaymentRecordIds');
     var countTarget=modal.querySelector('[data-bulk-modal-count]');
     var amountTarget=modal.querySelector('[data-bulk-modal-amount]');
     var listTarget=modal.querySelector('[data-bulk-modal-list]');
@@ -158,7 +158,8 @@ class BillsController extends AutoCrudController
         checkboxes.forEach(function(cb){
             if(cb.checked){
                 ids.push(cb.value);
-                var amount=parseFloat(cb.getAttribute('data-bill-amount')||'0');
+                var amountAttr=cb.getAttribute('data-payment-amount')||cb.getAttribute('data-bill-amount');
+                var amount=parseFloat(amountAttr||'0');
                 if(!isNaN(amount)){
                     total+=amount;
                 }
