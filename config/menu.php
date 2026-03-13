@@ -23,6 +23,26 @@ return [
         'menu_under' => null,
         'children' => [
             [
+                'module' => 'companies',
+                'label' => 'Companies',
+                'caption' => 'Companies',
+                'route' => '?model=companies',
+                'menu_icon' => 'ph-truck',
+                'menu_group' => 'operations',
+                'menu_level' => 1,
+                'menu_under' => 'operations'
+            ],
+            [
+                'module' => 'companies_bank_details',
+                'label' => 'Company Bank Details',
+                'caption' => 'Company Banks',
+                'route' => '?model=companies_bank_details',
+                'menu_icon' => 'ph-bank',
+                'menu_group' => 'operations',
+                'menu_level' => 1,
+                'menu_under' => 'operations'
+            ],
+            [
                 'module' => 'vendors',
                 'label' => 'Vendors',
                 'caption' => 'Vendors',
@@ -43,20 +63,9 @@ return [
                 'menu_under' => 'operations'
             ],
             [
-                'module' => 'purchases',
-                'label' => 'Purchases',
-                'caption' => 'Purchases',
-                'route' => '?model=purchases',
-                'menu_icon' => 'ph-shopping-cart',
-                'menu_group' => 'operations',
-                'menu_level' => 1,
-                'menu_under' => 'operations',
-                'always_show' => true
-            ],
-            [
                 'module' => 'bills',
-                'label' => 'Bills',
-                'caption' => 'Bills',
+                'label' => 'Expense Bills',
+                'caption' => 'Expense Bills',
                 'route' => '?model=bills',
                 'menu_icon' => 'ph-file-text',
                 'menu_group' => 'operations',
@@ -64,11 +73,33 @@ return [
                 'menu_under' => 'operations'
             ],
             [
+                'module' => 'commission',
+                'label' => 'Commission Receivables',
+                'caption' => 'Commission Receivables',
+                'route' => '?model=commission',
+                'menu_icon' => 'ph-wallet-light',
+                'menu_group' => 'operations',
+                'menu_level' => 1,
+                'menu_under' => 'operations',
+                'always_show' => true
+            ],
+            [
                 'module' => 'payments',
                 'label' => 'Payments',
                 'caption' => 'Payments',
                 'route' => '?model=payments',
                 'menu_icon' => 'ph-currency-circle-dollar',
+                'menu_group' => 'operations',
+                'menu_level' => 1,
+                'menu_under' => 'operations',
+                'always_show' => true
+            ],
+            [
+                'module' => 'debit_notes',
+                'label' => 'Debit Notes',
+                'caption' => 'Debit Notes',
+                'route' => '?model=debit_notes',
+                'menu_icon' => 'ph-arrow-u-down-left',
                 'menu_group' => 'operations',
                 'menu_level' => 1,
                 'menu_under' => 'operations',
@@ -229,8 +260,8 @@ return [
             ],
             [
                 'module' => 'master_items',
-                'label' => 'Purchase Items',
-                'caption' => 'Purchase Items',
+                'label' => 'Expenses Heads',
+                'caption' => 'Expenses Heads',
                 'route' => '?model=master_items',
                 'menu_icon' => 'ph-cube',
                 'menu_group' => 'master-data',
@@ -239,8 +270,8 @@ return [
             ],
             [
                 'module' => 'expenses_item_master',
-                'label' => 'Expenses Items ',
-                'caption' => 'Expenses Items',
+                'label' => 'Office Expenses ',
+                'caption' => 'Office Expenses',
                 'route' => '?model=expenses_item_master',
                 'menu_icon' => 'ph-list-bullets',
                 'menu_group' => 'master-data',

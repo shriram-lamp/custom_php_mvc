@@ -109,7 +109,8 @@ class TaxEngine
         if (empty($rows)) {
             $rows[] = [];
         }
-        foreach ($rows as $index => $row) {
+        foreach ($rows as $position => $row) {
+            $index = array_key_exists('__index', $row) ? $row['__index'] : $position;
             $html .= self::renderRowHtml((string) $index, $row, $masters, $rates, $rateIndex, $config, $modeSingle);
         }
         $html .= '</tbody></table></div>';
@@ -492,6 +493,20 @@ HTML;
     protected static function resolveInitialRows(array $schema, array $config, array $data, array $rateIndex): array
     {
         $rows = [];
+        $defaultRowIndex = 0;
+        if (!empty($data['tax_lines']) && is_array($data['tax_lines'])) {
+            $keys = array_keys($data['tax_lines']);
+            if (!empty($keys)) {
+                $numericKeys = array_filter(array_map(function ($key) {
+                    return is_numeric($key) ? (int) $key : null;
+                }, $keys), function ($value) {
+                    return $value !== null;
+                });
+                if (!empty($numericKeys)) {
+                    $defaultRowIndex = max(0, min($numericKeys));
+                }
+            }
+        }
         $parentId = isset($data['id']) ? (int) $data['id'] : null;
         if ($parentId) {
             $rows = self::fetchLines($schema, $parentId);
@@ -529,7 +544,12 @@ HTML;
                 ];
             }
         }
-        return array_values($rows);
+        if (!empty($rows)) {
+            $rows = array_values($rows);
+        } else {
+            $rows[] = ['__index' => $defaultRowIndex];
+        }
+        return $rows;
     }
 
     public static function fetchLines(array $schema, ?int $parentId): array
@@ -569,7 +589,12 @@ HTML;
         $taxAbsolute = 0.0;
         $taxEffect = 0.0;
         $scale = $config['scale'];
-        foreach ($lines as &$line) {
+        $firstIndex = null;
+        foreach ($lines as $idx => &$line) {
+            $rateId = isset($line['tax_rate_id']) ? (int) $line['tax_rate_id'] : 0;
+            if ($firstIndex === null) {
+                $firstIndex = $idx;
+            }
             $percent = isset($line['tax_percent']) ? (float) $line['tax_percent'] : 0.0;
             $taxable = self::toFloat($line['taxable_amount'] ?? $baseAmount);
             $line['taxable_amount'] = self::roundAmount($taxable, $scale);
@@ -589,6 +614,9 @@ HTML;
         }
         if (!empty($config['tax_total_field'])) {
             $request[$config['tax_total_field']] = self::roundAmount($taxAbsolute, $scale);
+        }
+        if ($firstIndex !== null && isset($lines[$firstIndex])) {
+            $lines[$firstIndex]['__index'] = $firstIndex;
         }
         $request['tax_lines'] = $lines;
         return [

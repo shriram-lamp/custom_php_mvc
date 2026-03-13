@@ -35,7 +35,7 @@ if (!empty($organisations)) {
     }
 }
 
-$activeOrganisationName = $activeOrganisation['name'] ?? 'Select Company';
+$activeOrganisationName = $activeOrganisation['name'] ?? 'Select Firm';
 
 $config = include __DIR__ . '/../../config/config.php';
 $baseUrl = $config['app']['base_url'] ?? '/';
@@ -219,6 +219,13 @@ if ($isModalLayout) {
                                 <span></span>
                             </span>
                         </button>
+
+                        <?php if (!empty($activeOrganisationName)): ?>
+                            <div class="ms-3 d-none d-md-inline-flex align-items-center gap-2">
+                                <i class="ph-buildings fs-4 text-muted"></i>
+                                <span class="fw-semibold text-body"><?= htmlspecialchars($activeOrganisationName, ENT_QUOTES) ?></span>
+                            </div>
+                        <?php endif; ?>
                     </div>
 
                     <div class="d-flex align-items-center">
@@ -228,8 +235,8 @@ if ($isModalLayout) {
                             </button>
                             <div class="dropdown-menu dropdown-menu-end" style="min-width: 240px;">
                                 <h6 class="dropdown-header d-flex align-items-center justify-content-between">
-                                    <span>Select Company</span>
-                                    <?php if (!empty($activeOrganisationName) && $activeOrganisationName !== 'Select Company'): ?>
+                                    <span>Select Firm</span>
+                                    <?php if (!empty($activeOrganisationName) && $activeOrganisationName !== 'Select Firm'): ?>
                                         <span class="badge bg-primary-subtle text-primary"><?= htmlspecialchars($activeOrganisationName, ENT_QUOTES) ?></span>
                                     <?php endif; ?>
                                 </h6>

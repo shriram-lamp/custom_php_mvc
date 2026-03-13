@@ -100,14 +100,6 @@ class AccountingController extends Controller
         return $_POST;
     }
 
-    private function currentOrgId(): int
-    {
-        if (!empty($_GET['org_id'])) {
-            return (int)$_GET['org_id'];
-        }
-        return (int)($_SESSION['user']['org_id'] ?? 0);
-    }
-
     private function currentUserId(): ?int
     {
         return isset($_SESSION['user']['id']) ? (int)$_SESSION['user']['id'] : null;

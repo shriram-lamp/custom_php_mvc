@@ -146,11 +146,4 @@ class Trial_balanceController extends Controller
         return $fallback;
     }
 
-    private function currentOrgId(): int
-    {
-        if (!empty($_GET['org_id'])) {
-            return (int)$_GET['org_id'];
-        }
-        return (int)($_SESSION['user']['org_id'] ?? 0);
-    }
 }

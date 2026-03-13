@@ -474,6 +474,10 @@ class FormBuilder
             return [];
         }
 
+        if (!self::relationTableExists($table)) {
+            return [];
+        }
+
         $optionTextRaw = (string) ($props['option_text'] ?? '');
         $valueColumn = trim((string) ($props['option_value'] ?? 'id'));
         if ($valueColumn === '' || !preg_match('/^[a-zA-Z0-9_]+$/', $valueColumn) || !self::relationHasColumn($table, $valueColumn)) {
@@ -490,11 +494,19 @@ class FormBuilder
         $columnsToSelect = array_unique(array_merge([$valueColumn], $labelColumns));
 
         $conditions = [];
+        $params = [];
         if (self::relationHasColumn($table, 'is_deleted')) {
             $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
         }
         if (self::relationHasColumn($table, 'status')) {
             $conditions[] = '(status = 1 OR status IS NULL)';
+        }
+        if (self::relationHasColumn($table, 'org_id')) {
+            $activeOrgId = self::resolveActiveOrgId();
+            if ($activeOrgId !== null) {
+                $conditions[] = '`org_id` = :__relationOrgId';
+                $params['__relationOrgId'] = $activeOrgId;
+            }
         }
 
         $selectParts = array_map(static function ($column) {
@@ -510,7 +522,8 @@ class FormBuilder
         if (!empty($orderColumns)) {
             $sql .= ' ORDER BY ' . implode(', ', $orderColumns);
         }
-        $stmt = $pdo->query($sql);
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
         $options = [];
         foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $value = $row[$valueColumn] ?? null;
@@ -529,6 +542,33 @@ class FormBuilder
         }
 
         return $cache[$cacheKey] = $options;
+    }
+
+    protected static function resolveActiveOrgId(): ?int
+    {
+        if (!isset($_SESSION)) {
+            return null;
+        }
+        $candidates = [
+            $_GET['org_id'] ?? null,
+            $_POST['org_id'] ?? null,
+        ];
+        if (!empty($_SESSION['active_org']['id'])) {
+            $candidates[] = $_SESSION['active_org']['id'];
+        }
+        if (!empty($_SESSION['active_org_id'])) {
+            $candidates[] = $_SESSION['active_org_id'];
+        }
+        if (!empty($_SESSION['user']['org_id'])) {
+            $candidates[] = $_SESSION['user']['org_id'];
+        }
+        foreach ($candidates as $candidate) {
+            $id = (int) $candidate;
+            if ($id > 0) {
+                return $id;
+            }
+        }
+        return null;
     }
 
     protected static function toArrayValue($value): array
@@ -1284,6 +1324,10 @@ HTML;
             return $cache[$table];
         }
 
+        if (!self::relationTableExists($table)) {
+            return $cache[$table] = 'id';
+        }
+
         require_once __DIR__ . '/Database.php';
         $pdo = Database::getInstance()->getConnection();
         $stmt = $pdo->query('SHOW COLUMNS FROM `' . $table . '`');
@@ -1320,11 +1364,35 @@ HTML;
             return $cache[$key];
         }
 
+        if (!self::relationTableExists($table)) {
+            return $cache[$key] = false;
+        }
+
         require_once __DIR__ . '/Database.php';
         $pdo = Database::getInstance()->getConnection();
         $stmt = $pdo->prepare('SHOW COLUMNS FROM `' . $table . '` LIKE :column');
         $stmt->execute(['column' => $column]);
         return $cache[$key] = (bool) $stmt->fetch();
+    }
+
+    protected static function relationTableExists(string $table): bool
+    {
+        static $cache = [];
+        $table = strtolower(trim($table));
+        if ($table === '') {
+            return false;
+        }
+        if (isset($cache[$table])) {
+            return $cache[$table];
+        }
+
+        require_once __DIR__ . '/Database.php';
+        $pdo = Database::getInstance()->getConnection();
+        $stmt = $pdo->prepare('SHOW TABLES LIKE :table');
+        $stmt->execute(['table' => $table]);
+        $exists = (bool) $stmt->fetchColumn();
+        $cache[$table] = $exists;
+        return $exists;
     }
 
     protected static function buildHasManyBlocks(array $schema, array $data, string $formId): array

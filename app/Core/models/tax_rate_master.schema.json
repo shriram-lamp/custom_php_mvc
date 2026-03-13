@@ -16,7 +16,8 @@
             "type": "int",
             "relation": "belongsTo",
             "model": "tax_master",
-            "caption": "Tax Master"
+            "caption": "Tax Master",
+            "option_text": "tax_name,tax_type"
         },
         "rate_label": {
             "type": "varchar",
@@ -107,5 +108,11 @@
         "rate_label",
         "tax_rate",
         "effective_from"
-    ]
+    ],
+    "accounts_integration": true,
+    "accounts_integration_fields": {
+        "account_name": "rate_label",
+        "account_type": "Tax",
+        "account_group_code": "TAX"
+    }
 }

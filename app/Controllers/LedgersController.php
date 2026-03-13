@@ -60,21 +60,22 @@ class LedgersController extends Controller
 
     private function fetchAccountsSummary(int $orgId, string $search): array
     {
-        $sql = 'SELECT a.id,
-                       a.name,
-                       a.code,
-                       a.account_type,
-                       a.opening_balance,
-                       ag.name AS group_name,
-                       COALESCE(SUM(jl.debit_amount), 0) AS total_debit,
-                       COALESCE(SUM(jl.credit_amount), 0) AS total_credit,
-                       COUNT(DISTINCT j.id) AS voucher_count,
-                       MAX(j.voucher_date) AS last_activity
-                FROM accounts a
-                LEFT JOIN account_groups ag ON ag.id = a.account_group_id
-                LEFT JOIN journal_lines jl ON jl.account_id = a.id AND jl.org_id = a.org_id
-                LEFT JOIN journals j ON j.id = jl.journal_id AND j.org_id = jl.org_id
-                WHERE a.org_id = :org_id AND a.is_group = 0 AND a.status = 1';
+         $sql = 'SELECT a.id,
+                  a.name,
+                  a.code,
+                  a.account_type,
+                  a.opening_balance,
+                  ag.name AS group_name,
+                  COALESCE(SUM(jl.debit_amount), 0) AS total_debit,
+                  COALESCE(SUM(jl.credit_amount), 0) AS total_credit,
+                  COUNT(DISTINCT j.id) AS voucher_count,
+                  MAX(j.voucher_date) AS last_activity
+              FROM accounts a
+              LEFT JOIN account_groups ag ON ag.id = a.account_group_id
+              LEFT JOIN journal_lines jl ON jl.account_id = a.id AND jl.org_id = :org_id
+              LEFT JOIN journals j ON j.id = jl.journal_id
+              WHERE (a.org_id = :org_id OR a.org_id = 0 OR a.org_id IS NULL)
+                AND a.is_group = 0 AND a.status = 1';
         $params = ['org_id' => $orgId];
         if ($search !== '') {
             $sql .= ' AND (LOWER(a.name) LIKE :term OR LOWER(a.code) LIKE :term OR LOWER(ag.name) LIKE :term)';
@@ -103,10 +104,11 @@ class LedgersController extends Controller
 
     private function findAccount(int $orgId, int $accountId): ?array
     {
-        $stmt = $this->db->prepare('SELECT a.id, a.name, a.code, a.account_type, a.opening_balance, ag.name AS group_name
-                                    FROM accounts a
-                                    LEFT JOIN account_groups ag ON ag.id = a.account_group_id
-                                    WHERE a.id = :id AND a.org_id = :org_id AND a.is_group = 0 AND a.status = 1');
+                $stmt = $this->db->prepare('SELECT a.id, a.name, a.code, a.account_type, a.opening_balance, ag.name AS group_name
+                                                                        FROM accounts a
+                                                                        LEFT JOIN account_groups ag ON ag.id = a.account_group_id
+                                                                        WHERE a.id = :id AND (a.org_id = :org_id OR a.org_id = 0 OR a.org_id IS NULL)
+                                                                            AND a.is_group = 0 AND a.status = 1');
         $stmt->execute([
             'id' => $accountId,
             'org_id' => $orgId,
@@ -117,7 +119,7 @@ class LedgersController extends Controller
 
     private function calculateOpeningBalance(int $orgId, int $accountId, string $fromDate): float
     {
-        $stmt = $this->db->prepare('SELECT opening_balance FROM accounts WHERE id = :id AND org_id = :org_id');
+        $stmt = $this->db->prepare('SELECT opening_balance FROM accounts WHERE id = :id AND (org_id = :org_id OR org_id = 0 OR org_id IS NULL)');
         $stmt->execute([
             'id' => $accountId,
             'org_id' => $orgId,
@@ -140,6 +142,8 @@ class LedgersController extends Controller
     private function fetchEntries(int $orgId, int $accountId, string $fromDate, string $toDate): array
     {
         $sql = 'SELECT jl.id,
+                   jl.line_no,
+                   j.id AS journal_id,
                        j.voucher_date,
                        j.voucher_number,
                        j.voucher_type,
@@ -147,6 +151,8 @@ class LedgersController extends Controller
                        jl.debit_amount,
                        jl.credit_amount,
                        jl.narration AS line_narration,
+                   j.reference_module,
+                   j.reference_id,
                        GROUP_CONCAT(DISTINCT otherAcc.name ORDER BY other.line_no SEPARATOR ", ") AS counterpart,
                        MIN(jl.line_no) AS line_order
                 FROM journal_lines jl
@@ -169,6 +175,8 @@ class LedgersController extends Controller
         $entries = [];
         foreach ($rows as $row) {
             $entries[] = [
+                'journal_id' => (int)$row['journal_id'],
+                'line_no' => (int)$row['line_no'],
                 'voucher_date' => $row['voucher_date'],
                 'voucher_number' => $row['voucher_number'],
                 'voucher_type' => $row['voucher_type'],
@@ -176,6 +184,9 @@ class LedgersController extends Controller
                 'narration' => $row['line_narration'] ?: $row['voucher_narration'],
                 'debit_amount' => (float)$row['debit_amount'],
                 'credit_amount' => (float)$row['credit_amount'],
+                'reference_module' => $row['reference_module'],
+                'reference_id' => $row['reference_id'],
+                'reference_link' => $this->buildReferenceLink($row['reference_module'], $row['reference_id']),
             ];
         }
         return $entries;
@@ -189,6 +200,16 @@ class LedgersController extends Controller
         }
         $prefix = ((float)$row['debit_amount'] > 0) ? 'To ' : 'By ';
         return $prefix . $counterpart;
+    }
+
+    private function buildReferenceLink($module, $referenceId): ?string
+    {
+        $module = trim((string)($module ?? ''));
+        $referenceId = trim((string)($referenceId ?? ''));
+        if ($module === '' || $referenceId === '') {
+            return null;
+        }
+        return '?model=' . rawurlencode($module) . '&action=show&id=' . rawurlencode($referenceId);
     }
 
     private function resolveDateRange(): array
@@ -221,11 +242,4 @@ class LedgersController extends Controller
         return $fallback;
     }
 
-    private function currentOrgId(): int
-    {
-        if (!empty($_GET['org_id'])) {
-            return (int)$_GET['org_id'];
-        }
-        return (int)($_SESSION['user']['org_id'] ?? 0);
-    }
 }

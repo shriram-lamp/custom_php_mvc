@@ -6,20 +6,33 @@
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Payment ID", "form": false, "list": false },
     "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
+    "company_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "companies",
+      "caption": "Company",
+      "nullable": true
+    },
     "vendor_id": { "type": "int", "relation": "belongsTo","option_text": "company_name,company_gst", "model": "vendors", "caption": "Vendor" },
     "bill_id": {
       "type": "int",
       "relation": "belongsTo",
       "model": "bills",
-      "caption": "Bill"
-    },
-    "purchase_id": {
-      "type": "int",
-      "relation": "belongsTo",
-      "model": "purchases",
-      "caption": "Purchase"
+      "caption": "Bill",      
+      "option_text": "bill_no"
     },
     "amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Amount" },
+    "payment_direction": {
+      "type": "varchar",
+      "length": 15,
+      "input": "select",
+      "options": [
+        { "value": "outgoing", "label": "Outgoing (Paid)" },
+        { "value": "incoming", "label": "Incoming (Received)" }
+      ],
+      "default": "outgoing",
+      "caption": "Payment Direction"
+    },
     "payment_date": { "type": "date", "caption": "Payment Date" },
     "payment_mode": { "type": "int", "relation": "belongsTo", "model": "payment_mode_master", "caption": "Payment Mode" },
     "payment_type": {
@@ -28,12 +41,65 @@
       "input": "select",
       "options": [
         { "value": "bill_payment", "label": "Bill Payment" },
-        { "value": "commission", "label": "Commission" }
+        { "value": "commission_receipt", "label": "Commission Receipt" },
+        { "value": "commission", "label": "Commission (Legacy)" }
       ],
       "caption": "Payment Type"
     },
+    "settlement_for": {
+      "type": "varchar",
+      "length": 30,
+      "input": "select",
+      "options": [
+        { "value": "vendor_bill", "label": "Vendor Bill" },
+        { "value": "purchase", "label": "Purchase" },
+        { "value": "intercompany_debit_note", "label": "Inter-Company Debit Note" },
+        { "value": "advance", "label": "Advance" },
+        { "value": "commission_receivable", "label": "Commission Receivable" }
+      ],
+      "default": "vendor_bill",
+      "caption": "Settlement For"
+    },
+    "counterparty_type": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "vendor", "label": "Vendor" },
+        { "value": "intercompany", "label": "Inter-Company" },
+        { "value": "company", "label": "Company" }
+      ],
+      "default": "vendor",
+      "caption": "Counterparty Type"
+    },
+    "debit_note_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "debit_notes",
+      "caption": "Debit Note",
+      "nullable": true
+    },
+    "intercompany_amount": {
+      "type": "decimal",
+      "precision": 14,
+      "scale": 2,
+      "default": 0,
+      "caption": "Inter-Company Amount"
+    },
     "payment_ref_no": { "type": "varchar", "length": 150, "caption": "Payment Reference" },
     "remark": { "type": "text", "nullable": true, "caption": "Remark" },
+    "settlement_status": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "open", "label": "Open" },
+        { "value": "matched", "label": "Matched" },
+        { "value": "closed", "label": "Closed" }
+      ],
+      "default": "open",
+      "caption": "Settlement Status"
+    },
     "status": {
       "type": "int",
       "default": 1,
@@ -76,9 +142,47 @@
   },
   "required": [
     "org_id",
-    "vendor_id",
     "amount",
+    "payment_direction",
     "payment_date",
-    "payment_type"
-  ]
+    "payment_type",
+    "settlement_for",
+    "counterparty_type"
+  ],
+  "intercompany_settlement": {
+    "enabled": true,
+    "direction_field": "payment_direction",
+    "context_field": "settlement_for",
+    "counterparty_type_field": "counterparty_type",
+    "counterparty_org_field": "company_id",
+    "debit_note_field": "debit_note_id",
+    "intercompany_amount_field": "intercompany_amount",
+    "status_field": "settlement_status"
+  },
+    "accounts_integration_voucher": {
+      "voucher_type": "payment",
+      "date_field": "payment_date",
+      "amount_field": "amount",
+      "party_model": "vendors",
+      "party_field": "vendor_id",
+      "description_fields": ["payment_ref_no", "remark"],
+      "party_balance": "debit",
+      "payment_settlement": {
+        "mode_field": "payment_mode",
+        "mode_model": "payment_mode_master",
+        "mode_bank_field": "org_bank_detail_id",
+        "bank_model": "org_bank_details"
+      },
+      "context_overrides": [
+        {
+          "when": {
+            "payment_type": ["commission_receipt", "commission"],
+            "settlement_for": "commission_receivable"
+          },
+          "party_model": "companies",
+          "party_field": "company_id",
+          "party_balance": "credit"
+        }
+      ]
+    }
 }

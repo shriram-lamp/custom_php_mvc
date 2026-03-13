@@ -1,90 +1,90 @@
 {
   "module": "bills",
   "table": "bills",
-  "caption": "Bills",
+  "caption": "Bills (Expense) Payable",
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Bill ID", "form": false, "list": false },
     "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
-    "vendor_id": {
+    "company_id": {
       "type": "int",
       "relation": "belongsTo",
       "option_text": "company_name,company_gst",
+      "model": "companies",
+      "caption": "Company",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Company details",
+        "badge": "Company",
+        "fields": [
+          { "field": "company_name", "label": "Company" },
+          { "field": "company_incharge", "label": "Contact" },
+          { "field": "company_phone", "label": "Phone" },
+          { "field": "company_email", "label": "Email" },
+          { "field": "company_gst", "label": "GST" },
+          { "field": "company_address", "label": "Address" }
+        ]
+      }
+    }, 
+    "vendor_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "option_text": "vendor_name,vendor_gst",
       "model": "vendors",
       "caption": "Vendor",
+      "quick_create": true,
+      "quick_create_label": "Add Vendor",
       "detail_panel": {
         "enabled": true,
         "title": "Vendor details",
         "badge": "Vendor",
         "fields": [
-          { "field": "company_name", "label": "Company" },
-          { "field": "company_incharge", "label": "Contact" },
-          { "field": "company_phone", "label": "Phone" },
-          { "field": "company_email", "label": "Email" },
-          { "field": "company_gst", "label": "GST" },
-          { "field": "company_address", "label": "Address" }
-        ]
-      }
-    }, "consignee_id": {
-      "type": "int",
-      "relation": "belongsTo",
-      "option_text": "company_name,company_gst",
-      "model": "vendors",
-      "caption": "Consignee",
-      "detail_panel": {
-        "enabled": true,
-        "title": "Consignee details",
-        "badge": "Vendor",
-        "fields": [
-          { "field": "company_name", "label": "Company" },
-          { "field": "company_incharge", "label": "Contact" },
-          { "field": "company_phone", "label": "Phone" },
-          { "field": "company_email", "label": "Email" },
-          { "field": "company_gst", "label": "GST" },
-          { "field": "company_address", "label": "Address" }
+          { "field": "vendor_name", "label": "Vendor" },
+          { "field": "vendor_incharge", "label": "Contact" },
+          { "field": "vendor_phone", "label": "Phone" },
+          { "field": "vendor_email", "label": "Email" },
+          { "field": "vendor_gst", "label": "GST" },
+          { "field": "vendor_address", "label": "Address" }
         ]
       }
     },
-    "buyer_id": {
+    "purchase_head": {
       "type": "int",
       "relation": "belongsTo",
-      "option_text": "company_name,company_gst",
-      "model": "vendors",
-      "caption": "Buyer",
-      "detail_panel": {
-        "enabled": true,
-        "title": "Buyer details",
-        "badge": "Vendor",
-        "fields": [
-          { "field": "company_name", "label": "Company" },
-          { "field": "company_incharge", "label": "Contact" },
-          { "field": "company_phone", "label": "Phone" },
-          { "field": "company_email", "label": "Email" },
-          { "field": "company_gst", "label": "GST" },
-          { "field": "company_address", "label": "Address" }
-        ]
-      }
+      "model": "master_items",
+      "caption": "Expense Head",
+      "quick_create": true,
+      "quick_create_label": "Add Expense Head"
     },
-    "bill_no": { "type": "varchar", "length": 100, "caption": "Bill #" },
+    "reg_no": { "type": "varchar", "length": 50, "caption": "Registration #" },
+    "bill_no": { "type": "varchar", "length": 100, "caption": "Bill # / Invoice #" },
+    "bill_copy": { "type": "varchar", "length": 255, "input": "file", "nullable": true, "caption": "Bill Copy" },
+    "entry_date": { "type": "date", "caption": "Entry Date", "default_today": true },
     "bill_date": { "type": "date", "input": "date", "caption": "Bill Date", "default_today": true },
-    "due_date": { "type": "date", "input": "date", "caption": "Due Date", "default_today": true },
-    "bill_type": {
-      "type": "varchar",
-      "length": 30,
-      "input": "select",
-      "options": [
-        { "value": "purchase", "label": "Purchase" },
-        { "value": "service", "label": "Service" },
-        { "value": "commission", "label": "Commission" }
-      ],
-      "caption": "Bill Type"
+    "description": { "type": "text", "caption": "Description", "input": "textarea" },
+    "due_date": {
+      "type": "date",
+      "input": "date",
+      "caption": "Due Date",
+      "help": "Defaults to entry date + 7 days",
+      "default_from_field": "entry_date",
+      "default_offset_days": 7
     },
     "is_reimbursement": {
       "type": "int",
       "default": 0,
       "input": "switch",
       "caption": "Reimbursement",
-      "help": "Toggle on if this bill is a reimbursement claim"
+      "help": "Toggle when this bill is booked on behalf of another entity"
+    },
+    "reimbursement_note_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "debit_notes",
+      "caption": "Reimbursement Debit Note",
+      "nullable": true,
+      "form": false,
+      "list": false
     },
     "base_amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Base Amount" },
     "tax_total": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Tax Total" },
@@ -101,6 +101,18 @@
         { "value": "overdue", "label": "Overdue" }
       ],
       "caption": "Payment Status"
+    },
+    "workflow_status": {
+      "type": "varchar",
+      "length": 20,
+      "default": "draft",
+      "input": "select",
+      "options": [
+        { "value": "draft", "label": "Draft" },
+        { "value": "approved", "label": "Approved" },
+        { "value": "billed", "label": "Billed" }
+      ],
+      "caption": "Workflow Status"
     },
     "notes": { "type": "text", "caption": "Notes" },
     "status": {
@@ -137,7 +149,9 @@
     "org_id",
     "consignee_id",
     "buyer_id",
+    "purchase_head",
     "bill_no",
+    "entry_date",
     "bill_date",
     "base_amount",
     "net_payable"
@@ -152,5 +166,18 @@
     "scale": 2,
     "percent_scale": 4,
     "default_rates": []
+  },
+  "accounts_integration": true,
+  "accounts_integration_voucher": {
+    "voucher_type": "purchase",
+    "date_field": "bill_date",
+    "amount_field": "net_payable",
+    "party_model": "vendors",
+    "party_field": "vendor_id",
+    "description_fields": ["bill_no", "reg_no"]
+  },
+  "approval_matrix_integration": {
+    "enabled": true,
+    "approval_level": 2
   }
 }

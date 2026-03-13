@@ -1,6 +1,5 @@
 <?php
 /** @var array $modules */
-/** @var array $organisations */
 /** @var array $roles */
 /** @var array $users */
 /** @var array $matrixEntries */
@@ -49,7 +48,7 @@ $moduleOptions = array_map(static function ($module) {
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <div>
                     <h5 class="card-title mb-0">Matrix Designer</h5>
-                    <small class="text-muted">Assign the right approver (role or user) per module, organisation, and level.</small>
+                    <small class="text-muted">Assign the right approver (role or user) per module and level.</small>
                 </div>
             </div>
         </div>
@@ -65,15 +64,6 @@ $moduleOptions = array_map(static function ($module) {
                                 <option value="">Select module</option>
                                 <?php foreach ($moduleOptions as $option): ?>
                                     <option value="<?= htmlspecialchars($option['value'], ENT_QUOTES) ?>"><?= htmlspecialchars($option['label'], ENT_QUOTES) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold" for="matrix-org">Organisation</label>
-                            <select class="form-select" id="matrix-org" name="org_id" required>
-                                <option value="">Select organisation</option>
-                                <?php foreach ($organisations as $org): ?>
-                                    <option value="<?= (int) $org['id'] ?>"><?= htmlspecialchars($org['firm_name'] ?? ('Org #' . $org['id']), ENT_QUOTES) ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </div>

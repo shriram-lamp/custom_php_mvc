@@ -168,16 +168,32 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
                                     <th class="text-end" style="width: 130px;">Debit</th>
                                     <th class="text-end" style="width: 130px;">Credit</th>
                                     <th class="text-end" style="width: 140px;">Balance</th>
+                                    <th style="width: 140px;">Entry</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr class="table-light">
-                                    <td colspan="6"><strong>Opening Balance</strong></td>
+                                    <td colspan="7"><strong>Opening Balance</strong></td>
                                     <td class="text-end fw-semibold text-primary"><?= $formatBalance($runningBalance) ?></td>
                                 </tr>
                                 <?php if (!empty($entries)): ?>
                                     <?php foreach ($entries as $entry): ?>
                                         <?php $runningBalance += ($entry['debit_amount'] - $entry['credit_amount']); ?>
+                                        <?php
+                                            $entryPayload = [
+                                                'voucherNumber' => $entry['voucher_number'],
+                                                'voucherType' => $entry['voucher_type'],
+                                                'voucherDate' => $entry['voucher_date'],
+                                                'particulars' => $entry['particulars'],
+                                                'narration' => $entry['narration'],
+                                                'debit' => $entry['debit_amount'],
+                                                'credit' => $entry['credit_amount'],
+                                                'referenceLink' => $entry['reference_link'],
+                                                'journalId' => $entry['journal_id'] ?? null,
+                                                'lineNo' => $entry['line_no'] ?? null,
+                                            ];
+                                            $entryJson = htmlspecialchars(json_encode($entryPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ENT_QUOTES);
+                                        ?>
                                         <tr>
                                             <td><?= date('d M Y', strtotime($entry['voucher_date'])) ?></td>
                                             <td>
@@ -191,17 +207,27 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
                                             <td class="text-end text-success"><?= $formatMoney($entry['debit_amount']) ?></td>
                                             <td class="text-end text-danger"><?= $formatMoney($entry['credit_amount']) ?></td>
                                             <td class="text-end fw-semibold"><?= $formatBalance($runningBalance) ?></td>
+                                            <td>
+                                                <div class="d-flex flex-column gap-1">
+                                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-ledger-entry="<?= $entryJson ?>">View Entry</button>
+                                                    <?php if (!empty($entry['reference_link'])): ?>
+                                                        <a class="btn btn-link btn-sm p-0 text-wrap" href="<?= htmlspecialchars($entry['reference_link']) ?>" target="_blank" rel="noopener">Go to record</a>
+                                                    <?php else: ?>
+                                                        <span class="text-muted small">No linked record</span>
+                                                    <?php endif; ?>
+                                                </div>
+                                            </td>
                                         </tr>
                                     <?php endforeach; ?>
                                 <?php else: ?>
                                     <tr>
-                                        <td colspan="7" class="text-center text-muted py-5">No ledger entries for the selected period.</td>
+                                        <td colspan="8" class="text-center text-muted py-5">No ledger entries for the selected period.</td>
                                     </tr>
                                 <?php endif; ?>
                             </tbody>
                             <tfoot>
                                 <tr class="table-secondary">
-                                    <th colspan="4">Closing Balance</th>
+                                    <th colspan="5">Closing Balance</th>
                                     <th class="text-end text-success"><?= $formatMoney($periodDebit, true) ?></th>
                                     <th class="text-end text-danger"><?= $formatMoney($periodCredit, true) ?></th>
                                     <th class="text-end fw-bold"><?= $formatBalance($closingBalance) ?></th>
@@ -226,6 +252,117 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
         <?php endif; ?>
     </div>
 </div>
+
+<div class="modal fade" id="ledgerEntryModal" tabindex="-1" aria-hidden="true" aria-labelledby="ledgerEntryModalLabel">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title" id="ledgerEntryModalLabel">Ledger Entry</h5>
+                    <p class="text-muted mb-0 small">Voucher <span data-ledger-number>—</span> · <span data-ledger-type>—</span></p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-4">
+                        <small class="text-muted text-uppercase">Date</small>
+                        <div class="fw-semibold" data-ledger-date>—</div>
+                    </div>
+                    <div class="col-sm-4">
+                        <small class="text-muted text-uppercase">Debit</small>
+                        <div class="text-success fw-semibold" data-ledger-debit>—</div>
+                    </div>
+                    <div class="col-sm-4">
+                        <small class="text-muted text-uppercase">Credit</small>
+                        <div class="text-danger fw-semibold" data-ledger-credit>—</div>
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <small class="text-muted text-uppercase">Particulars</small>
+                    <p class="mb-1 fw-semibold" data-ledger-particulars>—</p>
+                    <p class="text-muted mb-0" data-ledger-narration>—</p>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <div class="text-muted small" data-ledger-link-placeholder>No linked record available.</div>
+                <div data-ledger-link-wrapper class="d-flex gap-2">
+                    <a href="#" class="btn btn-primary" target="_blank" rel="noopener" data-ledger-link>Open linked record</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    var modalEl = document.getElementById('ledgerEntryModal');
+    if (!modalEl) {
+        return;
+    }
+    var modalInstance = null;
+    function getModalInstance() {
+        if (modalInstance) {
+            return modalInstance;
+        }
+        if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+            modalInstance = new bootstrap.Modal(modalEl);
+        }
+        return modalInstance;
+    }
+    var fields = {
+        number: modalEl.querySelector('[data-ledger-number]'),
+        type: modalEl.querySelector('[data-ledger-type]'),
+        date: modalEl.querySelector('[data-ledger-date]'),
+        particulars: modalEl.querySelector('[data-ledger-particulars]'),
+        narration: modalEl.querySelector('[data-ledger-narration]'),
+        debit: modalEl.querySelector('[data-ledger-debit]'),
+        credit: modalEl.querySelector('[data-ledger-credit]'),
+        linkWrapper: modalEl.querySelector('[data-ledger-link-wrapper]'),
+        link: modalEl.querySelector('[data-ledger-link]'),
+        linkPlaceholder: modalEl.querySelector('[data-ledger-link-placeholder]')
+    };
+
+    document.addEventListener('click', function (event) {
+        var trigger = event.target.closest('[data-ledger-entry]');
+        if (!trigger) {
+            return;
+        }
+        event.preventDefault();
+        var payloadRaw = trigger.getAttribute('data-ledger-entry');
+        if (!payloadRaw) {
+            return;
+        }
+        try {
+            var data = JSON.parse(payloadRaw);
+        } catch (err) {
+            console.error('Unable to parse ledger entry payload', err);
+            return;
+        }
+        fields.number.textContent = data.voucherNumber || '—';
+        fields.type.textContent = data.voucherType || '—';
+        fields.date.textContent = data.voucherDate ? new Date(data.voucherDate).toLocaleDateString() : '—';
+        fields.particulars.textContent = data.particulars || '—';
+        fields.narration.textContent = data.narration || '—';
+        fields.debit.textContent = (data.debit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        fields.credit.textContent = (data.credit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        if (data.referenceLink) {
+            fields.link.href = data.referenceLink;
+            fields.linkWrapper.classList.remove('d-none');
+            fields.linkPlaceholder.textContent = 'Linked record available.';
+        } else {
+            fields.linkWrapper.classList.add('d-none');
+            fields.linkPlaceholder.textContent = 'No linked record available.';
+        }
+
+        var instance = getModalInstance();
+        if (instance && typeof instance.show === 'function') {
+            instance.show();
+        }
+    });
+})();
+</script>
 
 <style>
 .ledger-account-item {

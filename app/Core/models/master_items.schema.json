@@ -1,7 +1,7 @@
 {
   "module": "master_items",
   "table": "master_items",
-  "caption": "Master Items",
+  "caption": "Expense Heads",
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "ID", "form": false, "list": false },

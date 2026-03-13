@@ -1,17 +1,19 @@
 {
   "module": "vendors",
   "table": "vendors",
-  "caption": "Company",
+  "caption": "Vendor",
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "ID", "form": false, "list": false },
-    "company_name": { "type": "varchar", "length": 255, "caption": "Company/Vendor Name" },
-    "company_gst": { "type": "varchar", "length": 50, "caption": "GST Number" },
-    "company_incharge": { "type": "varchar", "length": 150, "caption": "In-charge" },
-    "company_email": { "type": "varchar", "length": 255, "format": "email", "caption": "Email" },
-    "company_phone": { "type": "varchar", "length": 50, "caption": "Phone" },
-    "company_website": { "type": "varchar", "length": 255, "caption": "Website" },
-    "company_logo": {
+    "vendor_name": { "type": "varchar", "length": 255, "caption": "Vendor/Vendor Name" },
+    "vendor_gst": { "type": "varchar", "length": 50, "caption": "GST Number" },
+    "vendor_pan": { "type": "varchar", "length": 20, "caption": "PAN Number" },
+    "vendor_tan": { "type": "varchar", "length": 20, "caption": "TAN Number" },
+    "vendor_incharge": { "type": "varchar", "length": 150, "caption": "In-charge" },
+    "vendor_email": { "type": "varchar", "length": 255, "format": "email", "caption": "Email" },
+    "vendor_phone": { "type": "varchar", "length": 50, "caption": "Phone" },
+    "vendor_website": { "type": "varchar", "length": 255, "caption": "Website" },
+    "vendor_logo": {
       "type": "varchar",
       "length": 255,
       "input": "file",
@@ -19,18 +21,9 @@
       "caption": "Logo",
       "allowed_extensions": ["jpg", "jpeg", "png", "gif", "webp", "svg"]
     },
-    "company_address": { "type": "text", "caption": "Address" },
-    "company_city": { "type": "int", "relation": "belongsTo", "model": "master_city", "caption": "City" },
-    "associate_firm": {
-      "type": "text",
-      "relation": "hasMany",
-      "model": "organisations",
-      "caption": "Associate Firms",
-      "input": "checkbox",
-      "multiple": true
-    },
-    "account_id": { "type": "int", "relation": "belongsTo", "model": "accounts", "nullable": true, "caption": "Linked Account", "form": false, "list": false },
-    "company_status": {
+    "vendor_address": { "type": "text", "caption": "Address" },
+    "vendor_city": { "type": "int", "relation": "belongsTo", "model": "master_city", "caption": "City" },
+    "vendor_status": {
       "type": "varchar",
       "length": 20,
       "default": "active",
@@ -39,7 +32,7 @@
         { "value": "active", "label": "Active" },
         { "value": "inactive", "label": "Inactive" }
       ],
-      "caption": "Company Status"
+      "caption": "Vendor Status"
     },
     "status": {
       "type": "int",
@@ -83,10 +76,10 @@
     "createdby": { "type": "int", "nullable": true, "caption": "Created By", "form": false, "list": false },
     "updatedby": { "type": "int", "nullable": true, "caption": "Updated By", "form": false, "list": false }
   },
-  "required": ["company_name", "company_status"],
+  "required": ["vendor_name", "vendor_status"],
   "accounts_integration": true,
   "accounts_integration_fields": {
-    "account_name": "company_name",
+    "account_name": "vendor_name",
     "account_type": "Sundry Creditors",
     "account_group_code": "LIB"
   }

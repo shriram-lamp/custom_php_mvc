@@ -199,6 +199,7 @@ class AccountVoucherIntegration
             return $details;
         }
         $details['id'] = $partyId;
+        $ledgerId = null;
         if (self::tableHasColumn($db, $table, 'account_id')) {
             $ledgerId = (int)($row['account_id'] ?? 0);
             if ($ledgerId <= 0 && !empty($schema['accounts_integration'])) {
@@ -212,14 +213,35 @@ class AccountVoucherIntegration
                     ]);
                 }
             }
-            if ($ledgerId > 0) {
-                $details['account_id'] = $ledgerId;
+        } else {
+            $ledgerId = self::findAccountByModuleRow($db, $schema, $partyId);
+            if ($ledgerId <= 0 && !empty($schema['accounts_integration'])) {
+                AccountIntegration::sync($schema, $row, $db);
+                $ledgerId = self::findAccountByModuleRow($db, $schema, $partyId);
             }
+        }
+        if ($ledgerId > 0) {
+            $details['account_id'] = $ledgerId;
         }
         $details['name'] = self::guessLabel($schema, $row);
         $fallback = $details['account_id'] ?: self::ensureSystemAccount($db, $orgId, 'SYS-AP', 'Accounts Payable', 'Liability', 'LIB');
         $details['fallback_account_id'] = $fallback;
         return $details;
+    }
+
+    private static function findAccountByModuleRow(PDO $db, array $schema, int $rowId): ?int
+    {
+        $module = strtolower($schema['module'] ?? $schema['table'] ?? '');
+        if ($module === '' || $rowId <= 0) {
+            return null;
+        }
+        $stmt = $db->prepare('SELECT id FROM accounts WHERE module = :module AND row_id = :row_id LIMIT 1');
+        $stmt->execute([
+            'module' => $module,
+            'row_id' => $rowId,
+        ]);
+        $accountId = $stmt->fetchColumn();
+        return $accountId ? (int)$accountId : null;
     }
 
     private static function syncJournal(
@@ -294,6 +316,17 @@ class AccountVoucherIntegration
         array $taxLines,
         int $orgId
     ): array {
+        if (!empty($config['payment_settlement'])) {
+            return self::buildPaymentSettlementLines(
+                $db,
+                $schema,
+                $record,
+                $config,
+                $partyDetails,
+                $grandTotal,
+                $orgId
+            );
+        }
         $lines = [];
         $taxConfig = $schema['tax_integration'] ?? [];
         $baseField = $config['base_amount_field'] ?? ($taxConfig['taxable_field'] ?? 'amount');
@@ -372,8 +405,135 @@ class AccountVoucherIntegration
         }));
     }
 
+    private static function buildPaymentSettlementLines(
+        PDO $db,
+        array $schema,
+        array $record,
+        array $config,
+        array $partyDetails,
+        float $grandTotal,
+        int $orgId
+    ): array {
+        $amount = self::roundAmount($grandTotal);
+        if ($amount <= 0) {
+            return [];
+        }
+        $partyAccountId = $partyDetails['account_id'] ?? $partyDetails['fallback_account_id'];
+        if (!$partyAccountId) {
+            return [];
+        }
+        $bankAccountId = self::resolveSettlementBankAccount($db, $record, $config['payment_settlement'] ?? [], $orgId);
+        if (!$bankAccountId) {
+            $bankAccountId = self::ensureSystemAccount($db, $orgId, 'SYS-BANK', 'Bank Settlement', 'Asset', 'AST');
+        }
+        $partyBalance = strtolower($config['party_balance'] ?? 'credit');
+        $partyDebit = $partyBalance === 'debit';
+        return [
+            [
+                'account_id' => $partyAccountId,
+                'party_id' => $partyDetails['id'],
+                'debit_amount' => $partyDebit ? $amount : 0.0,
+                'credit_amount' => $partyDebit ? 0.0 : $amount,
+                'narration' => $partyDetails['name'] ?: 'Party',
+            ],
+            [
+                'account_id' => $bankAccountId,
+                'party_id' => null,
+                'debit_amount' => $partyDebit ? 0.0 : $amount,
+                'credit_amount' => $partyDebit ? $amount : 0.0,
+                'narration' => 'Bank Settlement',
+            ],
+        ];
+    }
+
+    private static function resolveSettlementBankAccount(PDO $db, array $record, array $config, int $orgId): ?int
+    {
+        $modeField = $config['mode_field'] ?? 'payment_mode';
+        $modeId = (int)($record[$modeField] ?? 0);
+        if ($modeId <= 0) {
+            return null;
+        }
+        $modeModel = $config['mode_model'] ?? 'payment_mode_master';
+        $modeSchema = self::loadSchema($modeModel);
+        $modeTable = $modeSchema['table'] ?? $modeModel;
+        $stmt = $db->prepare('SELECT * FROM `' . $modeTable . '` WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $modeId]);
+        $modeRow = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$modeRow) {
+            return null;
+        }
+        $bankField = $config['mode_bank_field'] ?? 'org_bank_detail_id';
+        $bankId = (int)($modeRow[$bankField] ?? 0);
+        if ($bankId <= 0) {
+            return null;
+        }
+        $bankModel = $config['bank_model'] ?? 'org_bank_details';
+        return self::resolveLedgerIdForModel($db, $bankModel, $bankId);
+    }
+
+    private static function resolveLedgerIdForModel(PDO $db, string $model, int $rowId): ?int
+    {
+        if ($rowId <= 0) {
+            return null;
+        }
+        $schema = self::loadSchema($model);
+        if (!$schema) {
+            return null;
+        }
+        $table = $schema['table'] ?? $model;
+        if (self::tableHasColumn($db, $table, 'account_id')) {
+            $stmt = $db->prepare('SELECT account_id FROM `' . $table . '` WHERE id = :id LIMIT 1');
+            $stmt->execute(['id' => $rowId]);
+            $ledgerId = (int)($stmt->fetchColumn() ?: 0);
+            if ($ledgerId > 0) {
+                return $ledgerId;
+            }
+        }
+        $ledgerId = self::findAccountByModuleRow($db, $schema, $rowId);
+        if ($ledgerId) {
+            return $ledgerId;
+        }
+        if (!empty($schema['accounts_integration'])) {
+            $stmt = $db->prepare('SELECT * FROM `' . $table . '` WHERE id = :id LIMIT 1');
+            $stmt->execute(['id' => $rowId]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                $generated = AccountIntegration::sync($schema, $row, $db);
+                if ($generated) {
+                    return (int)$generated;
+                }
+            }
+        }
+        return null;
+    }
+
     private static function resolveTaxAccountId(PDO $db, int $orgId, array $taxLine): int
     {
+        $taxRateId = (int)($taxLine['tax_rate_id'] ?? 0);
+        if ($taxRateId > 0 && self::tableHasColumn($db, 'tax_rate_master', 'account_id')) {
+            $stmt = $db->prepare(
+                'SELECT tr.account_id, tr.rate_label, tr.tax_master_id, tm.tax_name, tm.tax_code '
+                . 'FROM tax_rate_master tr '
+                . 'LEFT JOIN tax_master tm ON tm.id = tr.tax_master_id '
+                . 'WHERE tr.id = :id LIMIT 1'
+            );
+            $stmt->execute(['id' => $taxRateId]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            $accountId = (int)($row['account_id'] ?? 0);
+            if ($accountId > 0) {
+                return $accountId;
+            }
+            $taxName = trim((string)($row['tax_name'] ?? ''));
+            $rateLabel = trim((string)($row['rate_label'] ?? ''));
+            $accountNameParts = array_filter([$taxName, $rateLabel]);
+            $accountName = $accountNameParts ? implode(' - ', $accountNameParts) : 'Tax Rate ' . $taxRateId;
+            $code = 'TAX-' . str_pad((string)$taxRateId, 4, '0', STR_PAD_LEFT);
+            $accountId = self::ensureSystemAccount($db, $orgId, $code, $accountName, 'Tax', 'TAX');
+            $update = $db->prepare('UPDATE tax_rate_master SET account_id = :account WHERE id = :id');
+            $update->execute(['account' => $accountId, 'id' => $taxRateId]);
+            return $accountId;
+        }
+
         $taxMasterId = (int)($taxLine['tax_master_id'] ?? 0);
         if ($taxMasterId > 0 && self::tableHasColumn($db, 'tax_master', 'account_id')) {
             $stmt = $db->prepare('SELECT account_id, tax_name, tax_code FROM tax_master WHERE id = :id LIMIT 1');

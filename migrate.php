@@ -4,6 +4,10 @@ require_once __DIR__ . '/app/Core/Database.php';
 require_once __DIR__ . '/app/Core/SchemaToMigration.php';
 require_once __DIR__ . '/app/Accounting/AccountingModule.php';
 
+// Surface errors when running via CLI (useful on servers where output is suppressed)
+error_reporting(E_ALL);
+ini_set('display_errors', '1');
+
 $accessTableReady = false;
 $pendingAccessModules = [];
 
@@ -142,6 +146,174 @@ function dropColumnIfExists(string $table, string $column): bool {
     return true;
 }
 
+function tableExists(string $table): bool {
+    try {
+        $db = Database::getInstance()->getConnection();
+        $db->query('SELECT 1 FROM `' . $table . '` LIMIT 1');
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function existingColumns(string $table): array {
+    if (!tableExists($table)) {
+        return [];
+    }
+    $db = Database::getInstance()->getConnection();
+    $stmt = $db->query('SHOW COLUMNS FROM `' . $table . '`');
+    $cols = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if (!empty($row['Field'])) {
+            $cols[] = $row['Field'];
+        }
+    }
+    return $cols;
+}
+
+function backupTableWithTimestamp(string $table): ?string {
+    if (!tableExists($table)) {
+        return null;
+    }
+    $db = Database::getInstance()->getConnection();
+    $suffix = date('Ymd_His');
+    $backup = $table . '_bak_' . $suffix;
+    try {
+        $db->exec('CREATE TABLE `' . $backup . '` LIKE `' . $table . '`');
+        $db->exec('INSERT INTO `' . $backup . '` SELECT * FROM `' . $table . '`');
+        return $backup;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+function dropColumnsNotInSchema(string $table, array $schemaFields): array {
+    $db = Database::getInstance()->getConnection();
+    try {
+        $stmt = $db->query('SHOW COLUMNS FROM `' . $table . '`');
+    } catch (Throwable $e) {
+        return [];
+    }
+    $existing = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        if (!empty($row['Field'])) {
+            $existing[] = $row['Field'];
+        }
+    }
+    if (empty($existing)) {
+        return [];
+    }
+    $toDrop = array_values(array_diff($existing, $schemaFields));
+    foreach ($toDrop as $column) {
+        $db->exec('ALTER TABLE `' . $table . '` DROP COLUMN `' . $column . '`');
+    }
+    return $toDrop;
+}
+
+function columnDefinitionFromProps(string $name, array $props): string {
+    $col = '`' . $name . '` ';
+    $type = is_array($props['type'] ?? null) ? ($props['type'][0] ?? '') : ($props['type'] ?? '');
+    switch ($type) {
+        case 'int':
+            $col .= 'INT';
+            break;
+        case 'string':
+            if (!empty($props['format']) && $props['format'] === 'uuid') {
+                $col .= 'CHAR(36)';
+            } elseif (!empty($props['format']) && $props['format'] === 'email') {
+                $col .= 'VARCHAR(255)';
+            } else {
+                $col .= 'VARCHAR(' . ($props['length'] ?? 255) . ')';
+            }
+            break;
+        case 'varchar':
+            $col .= 'VARCHAR(' . ($props['length'] ?? 255) . ')';
+            break;
+        case 'text':
+            $col .= 'TEXT';
+            break;
+        case 'decimal':
+            $precision = $props['precision'] ?? 10;
+            $scale = $props['scale'] ?? 2;
+            $col .= 'DECIMAL(' . $precision . ',' . $scale . ')';
+            break;
+        case 'double':
+            $col .= 'DOUBLE';
+            break;
+        case 'float':
+            $col .= 'FLOAT';
+            break;
+        case 'datetime':
+            $col .= 'DATETIME';
+            break;
+        case 'timestamp':
+            $col .= 'TIMESTAMP';
+            break;
+        case 'date':
+            $col .= 'DATE';
+            break;
+        default:
+            $col .= 'VARCHAR(255)';
+            break;
+    }
+
+    if (!empty($props['auto_increment'])) {
+        $col .= ' AUTO_INCREMENT';
+    }
+
+    $hasDefault = array_key_exists('default', $props);
+    if ($hasDefault) {
+        $default = $props['default'];
+        if ($default === null) {
+            $col .= ' DEFAULT NULL';
+        } elseif (is_bool($default)) {
+            $col .= ' DEFAULT ' . ($default ? 1 : 0);
+        } elseif (is_numeric($default)) {
+            $col .= ' DEFAULT ' . $default;
+        } elseif (is_string($default) && strtoupper($default) === 'CURRENT_TIMESTAMP') {
+            $col .= ' DEFAULT CURRENT_TIMESTAMP';
+        } else {
+            $col .= " DEFAULT '" . addslashes($default) . "'";
+        }
+    } else {
+        if (!empty($props['nullable'])) {
+            $col .= ' NULL';
+        } else {
+            $col .= ' NOT NULL';
+        }
+    }
+
+    if (!empty($props['on_update']) && is_string($props['on_update']) && strtoupper($props['on_update']) === 'CURRENT_TIMESTAMP') {
+        $col .= ' ON UPDATE CURRENT_TIMESTAMP';
+    }
+
+    return $col;
+}
+
+function ensureSchemaColumns(array $schema): array {
+    $table = $schema['table'] ?? null;
+    $fields = $schema['fields'] ?? [];
+    if (!$table || !is_array($fields) || empty($fields)) {
+        return [];
+    }
+    if (!tableExists($table)) {
+        return [];
+    }
+
+    $db = Database::getInstance()->getConnection();
+    $existing = existingColumns($table);
+    $added = [];
+    foreach ($fields as $name => $props) {
+        if (in_array($name, $existing, true)) {
+            continue;
+        }
+        $definition = columnDefinitionFromProps($name, $props);
+        $db->exec('ALTER TABLE `' . $table . '` ADD COLUMN ' . $definition);
+        $added[] = $name;
+    }
+    return $added;
+}
+
 function builtinTaxationSchemas(): array {
     return [
         [
@@ -258,6 +430,7 @@ function builtinTaxationSchemas(): array {
                     'relation' => 'belongsTo',
                     'model' => 'tax_master',
                     'caption' => 'Tax Master',
+                    'option_text' => 'tax_name,tax_type',
                 ],
                 'rate_label' => [
                     'type' => 'varchar',
@@ -332,6 +505,12 @@ function builtinTaxationSchemas(): array {
                 ],
             ],
             'required' => ['tax_master_id', 'rate_label', 'tax_rate', 'effective_from'],
+            'accounts_integration' => true,
+            'accounts_integration_fields' => [
+                'account_name' => 'rate_label',
+                'account_type' => 'Tax',
+                'account_group_code' => 'TAX',
+            ],
         ],
         [
             'module' => 'tax_lines',
@@ -503,51 +682,69 @@ $coreAccessModules = ['users', 'organisations', 'roles', 'accessrights'];
 $taxationModules = ['tax_master', 'tax_rate_master', 'tax_lines'];
 foreach ($files as $file) {
     if (pathinfo($file, PATHINFO_EXTENSION) === 'json') {
-        $schemaPath = $schemasDir . '/' . $file;
-        $schema = json_decode(file_get_contents($schemaPath), true);
-        if (!is_array($schema)) {
-            echo "Skipping $file due to invalid schema definition.\n";
-            continue;
-        }
-
-        $cleanName = preg_replace('/^\d+[_-]*/', '', $file);
-        $moduleName = strtolower($schema['module'] ?? $schema['table'] ?? pathinfo($cleanName, PATHINFO_FILENAME));
-        if (in_array($moduleName, $taxationModules, true)) {
-            $reason = $taxationEnabled
-                ? 'Skipping schema file because taxation uses built-in definitions.'
-                : 'Skipping schema file because taxation is disabled.';
-            echo $reason . "\n";
-            continue;
-        }
-
-        echo "Migrating $file... ";
-
-        SchemaToMigration::migrate($schemaPath);
-
-        $seeded = false;
-        if (!empty($schema['table'])) {
-            $seeded = seedDefaultRecord($schema['table']);
-        }
-
-        if ($schema['table'] === 'accessrights') {
-            $accessTableReady = true;
-            $pendingAccessModules[] = 'accessrights';
-            $queue = array_unique(array_merge($coreAccessModules, $pendingAccessModules));
-            addAccessEntries($queue);
-            $pendingAccessModules = [];
-        } else {
-            if ($accessTableReady && accessTableExists()) {
-                addAccessEntries([$moduleName]);
-            } else {
-                $pendingAccessModules[] = $moduleName;
+        try {
+            $schemaPath = $schemasDir . '/' . $file;
+            $schema = json_decode(file_get_contents($schemaPath), true);
+            if (!is_array($schema)) {
+                echo "Skipping $file due to invalid schema definition.\n";
+                continue;
             }
-        }
 
-        $destination = $modelsDir . '/' . $cleanName;
-        if (!copy($schemaPath, $destination)) {
-            throw new RuntimeException("Failed to copy $file to core/models.");
+            $cleanName = preg_replace('/^\d+[_-]*/', '', $file);
+            $moduleName = strtolower($schema['module'] ?? $schema['table'] ?? pathinfo($cleanName, PATHINFO_FILENAME));
+            if (in_array($moduleName, $taxationModules, true)) {
+                $reason = $taxationEnabled
+                    ? 'Skipping schema file because taxation uses built-in definitions.'
+                    : 'Skipping schema file because taxation is disabled.';
+                echo $reason . "\n";
+                continue;
+            }
+
+            echo "Migrating $file... ";
+
+            $schemaFields = array_keys($schema['fields'] ?? []);
+            $existingCols = existingColumns($schema['table']);
+            $plannedDrops = array_diff($existingCols, $schemaFields);
+            $backupName = null;
+            if (!empty($plannedDrops)) {
+                $backupName = backupTableWithTimestamp($schema['table']);
+            }
+
+            SchemaToMigration::migrate($schemaPath);
+
+            $addedColumns = ensureSchemaColumns($schema);
+            $droppedColumns = dropColumnsNotInSchema($schema['table'], $schemaFields);
+
+            $seeded = false;
+            if (!empty($schema['table'])) {
+                $seeded = seedDefaultRecord($schema['table']);
+            }
+
+            if ($schema['table'] === 'accessrights') {
+                $accessTableReady = true;
+                $pendingAccessModules[] = 'accessrights';
+                $queue = array_unique(array_merge($coreAccessModules, $pendingAccessModules));
+                addAccessEntries($queue);
+                $pendingAccessModules = [];
+            } else {
+                if ($accessTableReady && accessTableExists()) {
+                    addAccessEntries([$moduleName]);
+                } else {
+                    $pendingAccessModules[] = $moduleName;
+                }
+            }
+
+            $destination = $modelsDir . '/' . $cleanName;
+            if (!copy($schemaPath, $destination)) {
+                throw new RuntimeException("Failed to copy $file to core/models.");
+            }
+            $addNote = empty($addedColumns) ? '' : ' (added: ' . implode(',', $addedColumns) . ')';
+            $dropNote = empty($droppedColumns) ? '' : ' (dropped: ' . implode(',', $droppedColumns) . ')';
+            $backupNote = $backupName ? ' (backup: ' . $backupName . ')' : '';
+            echo 'Done' . ($seeded ? ' (seeded default record)' : '') . $addNote . $dropNote . $backupNote . "\n";
+        } catch (Throwable $e) {
+            echo "Error migrating $file: " . $e->getMessage() . "\n";
         }
-        echo 'Done' . ($seeded ? ' (seeded default record)' : '') . "\n";
     }
 }
 
@@ -567,16 +764,96 @@ if ($accountingEnabled) {
 }
 
 try {
-    $addedVendorCol = ensureColumnExists('bills', 'vendor_id', 'INT NULL DEFAULT NULL AFTER `org_id`');
+    $addedCompanyCol = ensureColumnExists('bills', 'company_id', 'INT NULL DEFAULT NULL AFTER `org_id`');
+    if ($addedCompanyCol) {
+        echo "Ensured bills.company_id column... Done\n";
+    }
+    $addedVendorCol = ensureColumnExists('bills', 'vendor_id', 'INT NULL DEFAULT NULL AFTER `company_id`');
     if ($addedVendorCol) {
         echo "Ensured bills.vendor_id column... ";
         $db = Database::getInstance()->getConnection();
         $db->exec('UPDATE bills SET vendor_id = consignee_id WHERE (vendor_id IS NULL OR vendor_id = 0) AND consignee_id IS NOT NULL');
         echo "Done\n";
     }
+    $addedReimbNoteCol = ensureColumnExists('bills', 'reimbursement_note_id', 'INT NULL DEFAULT NULL AFTER `is_reimbursement`');
+    if ($addedReimbNoteCol) {
+        echo "Ensured bills.reimbursement_note_id column... Done\n";
+    }
     $addedOrgBankOrg = ensureColumnExists('org_bank_details', 'org_id', 'INT NULL DEFAULT NULL AFTER `id`');
     if ($addedOrgBankOrg) {
         echo "Ensured org_bank_details.org_id column... Done\n";
+    }
+    $addedDebitNoteCompany = ensureColumnExists('debit_notes', 'company_id', 'INT NULL DEFAULT NULL AFTER `org_id`');
+    if ($addedDebitNoteCompany) {
+        echo "Ensured debit_notes.company_id column... Done\n";
+    }
+    $addedPaymentCompany = ensureColumnExists('payments', 'company_id', 'INT NULL DEFAULT NULL AFTER `org_id`');
+    if ($addedPaymentCompany) {
+        echo "Ensured payments.company_id column... Done\n";
+    }
+    $addedVendorPan = ensureColumnExists('vendors', 'vendor_pan', 'VARCHAR(20) NULL DEFAULT NULL AFTER `vendor_gst`');
+    if ($addedVendorPan) {
+        echo "Ensured vendors.vendor_pan column... Done\n";
+    }
+    $addedVendorTan = ensureColumnExists('vendors', 'vendor_tan', 'VARCHAR(20) NULL DEFAULT NULL AFTER `vendor_pan`');
+    if ($addedVendorTan) {
+        echo "Ensured vendors.vendor_tan column... Done\n";
+    }
+    $addedCompanyPan = ensureColumnExists('companies', 'company_pan', 'VARCHAR(20) NULL DEFAULT NULL AFTER `company_gst`');
+    if ($addedCompanyPan) {
+        echo "Ensured companies.company_pan column... Done\n";
+    }
+    $addedCompanyTan = ensureColumnExists('companies', 'company_tan', 'VARCHAR(20) NULL DEFAULT NULL AFTER `company_pan`');
+    if ($addedCompanyTan) {
+        echo "Ensured companies.company_tan column... Done\n";
+    }
+    $addedCompanyOrg = ensureColumnExists('companies', 'org_id', 'INT NULL DEFAULT NULL AFTER `id`');
+    if ($addedCompanyOrg) {
+        echo "Ensured companies.org_id column... Done\n";
+    }
+    $addedVendorOrg = ensureColumnExists('vendors', 'org_id', 'INT NULL DEFAULT NULL AFTER `id`');
+    if ($addedVendorOrg) {
+        echo "Ensured vendors.org_id column... Done\n";
+    }
+    $addedBillCopy = ensureColumnExists('bills', 'bill_copy', 'VARCHAR(255) NULL DEFAULT NULL AFTER `bill_no`');
+    if ($addedBillCopy) {
+        echo "Ensured bills.bill_copy column... Done\n";
+    }
+    $addedBillsPaymentStatus = ensureColumnExists('bills', 'payment_status', "VARCHAR(20) NULL DEFAULT 'pending' AFTER `net_payable`");
+    if ($addedBillsPaymentStatus) {
+        echo "Ensured bills.payment_status column... Done\n";
+    }
+    $addedBillsWorkflowStatus = ensureColumnExists('bills', 'workflow_status', "VARCHAR(20) NULL DEFAULT 'draft' AFTER `payment_status`");
+    if ($addedBillsWorkflowStatus) {
+        echo "Ensured bills.workflow_status column... Done\n";
+    }
+    $addedCommissionPaymentStatus = ensureColumnExists('commission', 'payment_status', "VARCHAR(20) NULL DEFAULT 'pending' AFTER `net_receivable`");
+    if ($addedCommissionPaymentStatus) {
+        echo "Ensured commission.payment_status column... Done\n";
+    }
+    $addedCommissionWorkflowStatus = ensureColumnExists('commission', 'workflow_status', "VARCHAR(20) NULL DEFAULT 'draft' AFTER `payment_status`");
+    if ($addedCommissionWorkflowStatus) {
+        echo "Ensured commission.workflow_status column... Done\n";
+    }
+    $addedCommissionBillCopy = ensureColumnExists('commission', 'bill_copy', 'VARCHAR(255) NULL DEFAULT NULL AFTER `bill_no`');
+    if ($addedCommissionBillCopy) {
+        echo "Ensured commission.bill_copy column... Done\n";
+    }
+    $addedCommissionHsn = ensureColumnExists('commission', 'hsn_sac', 'VARCHAR(20) NULL DEFAULT NULL AFTER `bill_no`');
+    if ($addedCommissionHsn) {
+        echo "Ensured commission.hsn_sac column... Done\n";
+    }
+    $addedCommissionDescription = ensureColumnExists('commission', 'description', 'TEXT NULL DEFAULT NULL AFTER `hsn_sac`');
+    if ($addedCommissionDescription) {
+        echo "Ensured commission.description column... Done\n";
+    }
+    $droppedDebitNoteCounterparty = dropColumnIfExists('debit_notes', 'counterparty_org_id');
+    if ($droppedDebitNoteCounterparty) {
+        echo "Dropped debit_notes.counterparty_org_id column... Done\n";
+    }
+    $droppedPaymentCounterparty = dropColumnIfExists('payments', 'counterparty_org_id');
+    if ($droppedPaymentCounterparty) {
+        echo "Dropped payments.counterparty_org_id column... Done\n";
     }
     $droppedAccountGroupOrg = dropColumnIfExists('account_groups', 'org_id');
     if ($droppedAccountGroupOrg) {

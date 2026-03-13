@@ -16,6 +16,10 @@ class AutoCrudController extends Controller {
     protected $pendingTaxLines = [];
     protected $taxIntegrationActive = false;
 
+    /**
+     * Title: Initialize controller
+     * Description: Loads schema, binds table/model, and falls back to a generic model if none is defined.
+     */
     public function __construct($modelName) {
         $schemaDir = __DIR__ . '/models/';
         $modelLower = strtolower($modelName);
@@ -46,6 +50,10 @@ class AutoCrudController extends Controller {
         }
     }
 
+    /**
+     * Title: Render listing page
+     * Description: Authorizes access, fetches rows, and renders the listing using static or modal output.
+     */
     public function index() {
         if (!AccessControl::can($this->table, 'index')) {
             http_response_code(403);
@@ -70,6 +78,10 @@ class AutoCrudController extends Controller {
         $this->render('layout', ['content' => $content]);
     }
 
+    /**
+     * Title: Render dynamic listing
+     * Description: Presents paginated/searchable listing with per-page options driven by query params.
+     */
     public function dynamic() {
         if (!AccessControl::can($this->table, 'index')) {
             http_response_code(403);
@@ -92,6 +104,10 @@ class AutoCrudController extends Controller {
         $this->render('layout', ['content' => $content]);
     }
 
+    /**
+     * Title: Show create form
+     * Description: Authorizes creation and renders the generated form, supporting modal requests.
+     */
     public function create() {
         if (!AccessControl::can($this->table, 'create')) {
             http_response_code(403);
@@ -110,6 +126,10 @@ class AutoCrudController extends Controller {
         $this->render('layout', ['content' => $form]);
     }
 
+    /**
+     * Title: Persist new record
+     * Description: Validates input, handles uploads/tax prep, inserts the row, syncs integrations, and redirects.
+     */
     public function store($data = []) {
         if (!AccessControl::can($this->table, 'store')) {
             http_response_code(403);
@@ -158,6 +178,10 @@ class AutoCrudController extends Controller {
         $this->redirectToIndex();
     }
 
+    /**
+     * Title: Show record details
+     * Description: Loads a single record by id, formats relations, and renders its detail view with modal support.
+     */
     public function show($id) {
         if (!AccessControl::can($this->table, 'show')) {
             http_response_code(403);
@@ -184,6 +208,10 @@ class AutoCrudController extends Controller {
         $this->render('layout', ['content' => $content]);
     }
 
+    /**
+     * Title: Show edit form
+     * Description: Fetches a record and renders the edit form, honoring modal usage when requested.
+     */
     public function edit($id) {
         if (!AccessControl::can($this->table, 'edit')) {
             http_response_code(403);
@@ -210,6 +238,10 @@ class AutoCrudController extends Controller {
         $this->render('layout', ['content' => $form]);
     }
 
+    /**
+     * Title: Update existing record
+     * Description: Processes approval inline actions, merges uploads, applies updates, syncs integrations, and redirects.
+     */
     public function update($id, $data) {
         if (!AccessControl::can($this->table, 'update')) {
             http_response_code(403);
@@ -252,6 +284,10 @@ class AutoCrudController extends Controller {
         $this->redirectToIndex();
     }
 
+    /**
+     * Title: Delete record
+     * Description: Performs soft or hard delete with related cleanup, approvals removal, and integration deactivation.
+     */
     public function delete($id) {
         if (!AccessControl::can($this->table, 'delete')) {
             http_response_code(403);
@@ -291,6 +327,10 @@ class AutoCrudController extends Controller {
         $this->redirectToIndex();
     }
 
+    /**
+     * Title: Toggle status
+     * Description: Flips the status field for a record, updating audit metadata and syncing integrations before redirect.
+     */
     public function toggleStatus($id) {
         if (!AccessControl::can($this->table, 'update')) {
             http_response_code(403);
@@ -331,6 +371,10 @@ class AutoCrudController extends Controller {
         $this->redirectBackOrIndex();
     }
 
+    /**
+     * Title: Create bulk payments
+     * Description: Validates selected records and payment inputs, batches payment inserts, and redirects with status.
+     */
     public function bulkPayment(): void
     {
         $meta = $this->getPaymentSourceMeta();
@@ -366,32 +410,57 @@ class AutoCrudController extends Controller {
             $this->redirectAfterBulkPayment('error', 'Select at least one ' . $recordLabel . '.');
         }
 
-        $firmId = (int) ($_POST['firm_id'] ?? 0);
+        $orgId = (int) ($_POST['org_id'] ?? 0);
         $companyId = (int) ($_POST['company_id'] ?? 0);
         $paymentMode = (int) ($_POST['payment_mode'] ?? 0);
         $paymentDate = trim($_POST['payment_date'] ?? '');
         $paymentSchema = $this->loadSchemaByModel('payments') ?: [];
-        $typeOptions = [];
-        if (!empty($paymentSchema['fields']['payment_type']['options']) && is_array($paymentSchema['fields']['payment_type']['options'])) {
-            foreach ($paymentSchema['fields']['payment_type']['options'] as $opt) {
-                if (is_array($opt)) {
-                    $value = $opt['value'] ?? null;
-                } else {
-                    $value = $opt;
-                }
-                if ($value !== null) {
-                    $typeOptions[(string) $value] = (string) ($opt['label'] ?? $value);
-                }
-            }
-        }
-        if (empty($typeOptions)) {
-            $typeOptions = ['bill_payment' => 'Bill Payment'];
-        }
-        $defaultType = $meta['default_payment_type'] ?? array_key_first($typeOptions);
-        $paymentType = $defaultType !== null && isset($typeOptions[$defaultType]) ? $defaultType : array_key_first($typeOptions);
-        $paymentType = (string) ($_POST['payment_type'] ?? $paymentType);
+        $typeOptions = $this->schemaOptionsForField($paymentSchema, 'payment_type', ['bill_payment' => 'Bill Payment']);
+        $defaultTypeCandidate = $meta['default_payment_type'] ?? null;
+        $defaultType = $this->schemaDefaultForField($paymentSchema, 'payment_type', $typeOptions, $defaultTypeCandidate ?? null);
+        $paymentType = (string) ($_POST['payment_type'] ?? $defaultType);
         if (!isset($typeOptions[$paymentType])) {
-            $paymentType = array_key_first($typeOptions);
+            $paymentType = $defaultType;
+        }
+
+        $directionOptions = $this->schemaOptionsForField($paymentSchema, 'payment_direction', [
+            'outgoing' => 'Outgoing (Paid)',
+            'incoming' => 'Incoming (Received)',
+        ]);
+        $defaultDirection = $meta['default_payment_direction'] ?? $this->schemaDefaultForField($paymentSchema, 'payment_direction', $directionOptions, 'outgoing');
+        $paymentDirection = (string) ($_POST['payment_direction'] ?? $defaultDirection);
+        if (!isset($directionOptions[$paymentDirection])) {
+            $paymentDirection = $defaultDirection;
+        }
+
+        $settlementOptions = $this->schemaOptionsForField($paymentSchema, 'settlement_for', [
+            'vendor_bill' => 'Vendor Bill',
+            'purchase' => 'Purchase',
+            'intercompany_debit_note' => 'Inter-Company Debit Note',
+            'advance' => 'Advance',
+        ]);
+        $defaultSettlementFallback = $meta['default_settlement_for'] ?? 'vendor_bill';
+        $defaultSettlement = $this->schemaDefaultForField($paymentSchema, 'settlement_for', $settlementOptions, $defaultSettlementFallback);
+        $settlementFor = (string) ($_POST['settlement_for'] ?? $defaultSettlement);
+        if (!isset($settlementOptions[$settlementFor])) {
+            $settlementFor = $defaultSettlement;
+        }
+
+        $counterpartyOptions = $this->schemaOptionsForField($paymentSchema, 'counterparty_type', [
+            'vendor' => 'Vendor',
+            'intercompany' => 'Inter-Company',
+        ]);
+        $defaultCounterpartyFallback = $meta['default_counterparty_type'] ?? 'vendor';
+        $defaultCounterparty = $this->schemaDefaultForField($paymentSchema, 'counterparty_type', $counterpartyOptions, $defaultCounterpartyFallback);
+        $counterpartyType = (string) ($_POST['counterparty_type'] ?? $defaultCounterparty);
+        if (!isset($counterpartyOptions[$counterpartyType])) {
+            $counterpartyType = $defaultCounterparty;
+        }
+
+        $debitNoteId = (int) ($_POST['debit_note_id'] ?? 0);
+        $intercompanyAmountInput = isset($_POST['intercompany_amount']) && $_POST['intercompany_amount'] !== '' ? (float) $_POST['intercompany_amount'] : 0.0;
+        if ($intercompanyAmountInput < 0) {
+            $intercompanyAmountInput = 0.0;
         }
         $paymentRefNo = trim($_POST['payment_ref_no'] ?? '');
         $remark = trim($_POST['remark'] ?? '');
@@ -401,14 +470,25 @@ class AutoCrudController extends Controller {
             $amountOverride = 0.0;
         }
 
-        if ($firmId <= 0 || $companyId <= 0 || $paymentMode <= 0 || $paymentDate === '') {
+        if ($paymentMode <= 0 || $paymentDate === '') {
             $this->redirectAfterBulkPayment('error', 'Please complete all payment details.');
+        }
+        if ($settlementFor === 'intercompany_debit_note' && $debitNoteId <= 0) {
+            $this->redirectAfterBulkPayment('error', 'Select a debit note for this settlement.');
         }
 
         $placeholders = implode(',', array_fill(0, count($recordIds), '?'));
         $vendorColumn = $meta['vendor_field'] ?? 'vendor_id';
         $legacyVendor = $meta['vendor_fallback_field'] ?? null;
         $amountColumn = $meta['amount_field'] ?? '';
+        $orgField = $meta['org_field'] ?? ($meta['firm_field'] ?? null);
+        if ($orgField && !$this->relationHasColumn($this->table, $orgField)) {
+            $orgField = null;
+        }
+        $companyField = $meta['company_field'] ?? null;
+        if ($companyField && !$this->relationHasColumn($this->table, $companyField)) {
+            $companyField = null;
+        }
         $selectedColumns = ['id'];
         $selectedColumns[] = '`' . $vendorColumn . '` AS vendor_primary';
         if ($legacyVendor) {
@@ -416,6 +496,12 @@ class AutoCrudController extends Controller {
         }
         if ($amountColumn !== '') {
             $selectedColumns[] = '`' . $amountColumn . '` AS payable_amount';
+        }
+        if ($orgField) {
+            $selectedColumns[] = '`' . $orgField . '` AS org_source';
+        }
+        if ($companyField) {
+            $selectedColumns[] = '`' . $companyField . '` AS company_source';
         }
         $sql = 'SELECT ' . implode(',', $selectedColumns) . ' FROM ' . $this->table . ' WHERE id IN (' . $placeholders . ')';
         if ($this->schemaHasField('is_deleted')) {
@@ -428,8 +514,60 @@ class AutoCrudController extends Controller {
             $this->redirectAfterBulkPayment('error', 'Some ' . $pluralLabel . ' could not be loaded.');
         }
 
+        $derivedOrgId = null;
+        $derivedCompanyId = null;
+        foreach ($records as $record) {
+            if (array_key_exists('org_source', $record)) {
+                $value = (int) ($record['org_source'] ?? 0);
+                if ($value > 0) {
+                    if ($derivedOrgId === null) {
+                        $derivedOrgId = $value;
+                    } elseif ($derivedOrgId !== $value) {
+                        $this->redirectAfterBulkPayment('error', 'Selected ' . $pluralLabel . ' span multiple organisations.');
+                    }
+                }
+            }
+            if (array_key_exists('company_source', $record)) {
+                $value = (int) ($record['company_source'] ?? 0);
+                if ($value > 0) {
+                    if ($derivedCompanyId === null) {
+                        $derivedCompanyId = $value;
+                    } elseif ($derivedCompanyId !== $value) {
+                        $this->redirectAfterBulkPayment('error', 'Selected ' . $pluralLabel . ' span multiple companies.');
+                    }
+                }
+            }
+        }
+        if ($orgId <= 0 && $derivedOrgId !== null) {
+            $orgId = $derivedOrgId;
+        }
+        if ($companyId <= 0 && $derivedCompanyId !== null) {
+            $companyId = $derivedCompanyId;
+        }
+        if ($orgId <= 0 || $companyId <= 0) {
+            $this->redirectAfterBulkPayment('error', 'Unable to resolve organisation or company for the selected ' . $pluralLabel . '.');
+        }
+
         $userId = $this->currentUserId();
-        $columns = ['firm_id', 'company_id', 'vendor_id', 'bill_id', 'purchase_id', 'amount', 'payment_date', 'payment_mode', 'payment_type', 'payment_ref_no', 'remark', 'createdby', 'updatedby'];
+        $columns = [
+            'org_id',
+            'company_id',
+            'vendor_id',
+            'bill_id',
+            'amount',
+            'payment_date',
+            'payment_mode',
+            'payment_type',
+            'payment_direction',
+            'settlement_for',
+            'counterparty_type',
+            'debit_note_id',
+            'intercompany_amount',
+            'payment_ref_no',
+            'remark',
+            'createdby',
+            'updatedby',
+        ];
         $columnSql = implode(',', array_map(function ($col) {
             return '`' . $col . '`';
         }, $columns));
@@ -438,6 +576,7 @@ class AutoCrudController extends Controller {
         $insertStmt = $this->model->db->prepare($insertSql);
         $paymentForeignKey = $meta['payment_fk'] ?? 'bill_id';
 
+        $createdPaymentIds = [];
         try {
             $this->model->db->beginTransaction();
             foreach ($records as $record) {
@@ -445,7 +584,7 @@ class AutoCrudController extends Controller {
                 if ($vendorId <= 0 && $legacyVendor) {
                     $vendorId = (int) ($record['vendor_fallback'] ?? 0);
                 }
-                if ($vendorId <= 0) {
+                if ($counterpartyType === 'vendor' && $vendorId <= 0) {
                     throw new RuntimeException('Vendor missing for ' . $recordLabel . ' #' . ($record['id'] ?? '?'));
                 }
                 $amount = $amountOverride > 0 ? $amountOverride : (float) ($record['payable_amount'] ?? 0);
@@ -453,23 +592,31 @@ class AutoCrudController extends Controller {
                     throw new RuntimeException('Amount unavailable for ' . $recordLabel . ' #' . ($record['id'] ?? '?'));
                 }
                 $billRef = $paymentForeignKey === 'bill_id' ? (int) $record['id'] : null;
-                $purchaseRef = $paymentForeignKey === 'purchase_id' ? (int) $record['id'] : null;
+                $debitNoteRef = $settlementFor === 'intercompany_debit_note' ? ($paymentForeignKey === 'debit_note_id' ? (int) $record['id'] : $debitNoteId) : $debitNoteId;
+                $intercompanyAmountValue = $counterpartyType === 'intercompany'
+                    ? ($intercompanyAmountInput > 0 ? $intercompanyAmountInput : $amount)
+                    : null;
                 $payload = [
-                    $firmId,
+                    $orgId,
                     $companyId,
-                    $vendorId,
+                    $vendorId > 0 ? $vendorId : null,
                     $billRef,
-                    $purchaseRef,
                     $amount,
                     $paymentDate,
                     $paymentMode,
                     $paymentType,
+                    $paymentDirection,
+                    $settlementFor,
+                    $counterpartyType,
+                    $debitNoteRef > 0 ? $debitNoteRef : null,
+                    $intercompanyAmountValue,
                     $paymentRefNo !== '' ? $paymentRefNo : null,
                     $remark !== '' ? $remark : null,
                     $userId,
                     $userId,
                 ];
                 $insertStmt->execute($payload);
+                $createdPaymentIds[] = (int) $this->model->db->lastInsertId();
             }
             $this->model->db->commit();
         } catch (Throwable $e) {
@@ -480,9 +627,17 @@ class AutoCrudController extends Controller {
             $this->redirectAfterBulkPayment('error', $message);
         }
 
+        foreach ($createdPaymentIds as $paymentId) {
+            $this->syncPaymentVoucherRecord($paymentId, $userId);
+        }
+
         $this->redirectAfterBulkPayment('success', '', count($records));
     }
 
+    /**
+     * Title: Redirect after bulk payment
+     * Description: Builds a result URL with status, message, and count query params then redirects the user.
+     */
     protected function redirectAfterBulkPayment(string $status, string $message = '', int $count = 0): void
     {
         $modelParam = $_POST['model'] ?? ($_GET['model'] ?? 'bills');
@@ -501,6 +656,10 @@ class AutoCrudController extends Controller {
         exit;
     }
 
+    /**
+     * Title: Render record view
+     * Description: Formats a single record with relation labels, user references, and status badges for detail display.
+     */
     protected function renderRecordView(array $record): string
     {
         $modelParam = $_GET['model'] ?? $this->table;
@@ -567,11 +726,19 @@ class AutoCrudController extends Controller {
         return $html;
     }
 
+    /**
+     * Title: Fetch listing rows
+     * Description: Retrieves rows with optional soft-delete and org scoping, applying default ordering.
+     */
     protected function fetchListingRows(): array
     {
         $conditions = [];
+        $params = [];
         if ($this->schemaHasField('is_deleted')) {
             $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        if ($this->schemaHasField('org_id')) {
+            $this->applyOrgScope($conditions, $params);
         }
         $sql = 'SELECT * FROM `' . $this->table . '`';
         if (!empty($conditions)) {
@@ -579,10 +746,14 @@ class AutoCrudController extends Controller {
         }
         $sql .= ' ' . $this->buildDefaultOrderClause();
         $stmt = $this->model->db->prepare($sql);
-        $stmt->execute();
+        $stmt->execute($params);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /**
+     * Title: Determine default order
+     * Description: Resolves ORDER BY clause from schema settings or falls back to updated/created/id descending.
+     */
     protected function buildDefaultOrderClause(): string
     {
         $orderSpec = $this->schema['order'] ?? $this->schema['order_by'] ?? null;
@@ -602,6 +773,10 @@ class AutoCrudController extends Controller {
     }
 
     // Basic table rendering with Steex orders-table styling
+    /**
+     * Title: Render basic table
+     * Description: Outputs a responsive listing table with search, bulk-select, row actions, and optional audit column.
+     */
     protected function renderTable($rows) {
         $modelParam = $_GET['model'] ?? '';
         $modelEsc = htmlspecialchars($modelParam, ENT_QUOTES);
@@ -685,7 +860,12 @@ class AutoCrudController extends Controller {
                     if ($col === 'status' && $this->schemaHasField('status')) {
                         $cellsHtml .= '<td>' . $this->formatStatusBadge($row['status'] ?? null) . '</td>';
                     } else {
-                        $cellsHtml .= '<td>' . htmlspecialchars($displayValue, ENT_QUOTES) . '</td>';
+                        if ($this->isFileField($col) && $displayValue !== '') {
+                            $fileLink = $this->buildFileLink((string) $val);
+                            $cellsHtml .= '<td>' . ($fileLink ?? htmlspecialchars($displayValue, ENT_QUOTES)) . '</td>';
+                        } else {
+                            $cellsHtml .= '<td>' . htmlspecialchars($displayValue, ENT_QUOTES) . '</td>';
+                        }
                     }
                 }
                 $auditTooltip = $showAuditColumn ? $this->buildAuditTooltip($row, $auditColumns, $userNameMap) : '';
@@ -747,6 +927,10 @@ class AutoCrudController extends Controller {
     }
 
     // Advanced table rendering: pagination, search, row count selection
+    /**
+     * Title: Render dynamic table
+     * Description: Builds paginated, filterable listings with column toggles, payment filters, and pagination controls.
+     */
     public function renderDynamicTable($rows, $page = 1, $perPage = 10, $search = '') {
         $modelParam = $_GET['model'] ?? '';
         $actionParam = $_GET['action'] ?? 'index';
@@ -758,13 +942,23 @@ class AutoCrudController extends Controller {
         $showAuditColumn = !empty($auditColumns);
         $hasStatusField = $this->schemaHasField('status');
         $isBillsModule = ($this->table === 'bills');
+        $isPaymentsModule = ($this->table === 'payments');
         $paymentSourceMeta = $this->getPaymentSourceMeta();
         $bulkPaymentUiEnabled = $paymentSourceMeta && method_exists($this, 'buildBulkPaymentModal');
+        $reimbursementAggregationEnabled = $isBillsModule
+            && AccessControl::can('debit_notes', 'store')
+            && method_exists($this, 'buildReimbursementAggregationModal')
+            && method_exists($this, 'buildReimbursementAggregationScript');
         $showReimbursementFilter = $isBillsModule && $this->schemaHasField('is_reimbursement');
         $reimbursementFilter = $showReimbursementFilter ? ($_GET['reimbursement'] ?? '') : '';
+        $showPaymentDirectionFilter = $isPaymentsModule && $this->schemaHasField('payment_direction');
+        $paymentDirectionFilter = $showPaymentDirectionFilter ? ($_GET['payment_direction'] ?? '') : '';
         $bulkPaymentState = $bulkPaymentUiEnabled ? ($_GET['bulk_payment'] ?? '') : '';
         $bulkPaymentMessage = $bulkPaymentUiEnabled ? ($_GET['bulk_payment_message'] ?? '') : '';
         $bulkPaymentCount = $bulkPaymentUiEnabled ? (int) ($_GET['bulk_payment_count'] ?? 0) : 0;
+        $reimbStatus = $reimbursementAggregationEnabled ? ($_GET['reimb_status'] ?? '') : '';
+        $reimbMessage = $reimbursementAggregationEnabled ? ($_GET['reimb_message'] ?? '') : '';
+        $reimbCount = $reimbursementAggregationEnabled ? (int) ($_GET['reimb_count'] ?? 0) : 0;
 
         if (isset($_GET['columns'])) {
             $submitted = is_array($_GET['columns']) ? $_GET['columns'] : explode(',', $_GET['columns']);
@@ -800,6 +994,12 @@ class AutoCrudController extends Controller {
             }));
         }
 
+        if ($showPaymentDirectionFilter && in_array($paymentDirectionFilter, ['outgoing', 'incoming'], true)) {
+            $rows = array_values(array_filter($rows, function ($row) use ($paymentDirectionFilter) {
+                return (string) ($row['payment_direction'] ?? '') === $paymentDirectionFilter;
+            }));
+        }
+
         $totalRows = count($rows);
         $totalPages = max(1, (int) ceil($totalRows / $perPage));
         $page = max(1, min($page, $totalPages));
@@ -812,7 +1012,10 @@ class AutoCrudController extends Controller {
         $columnsQueryString = !empty($visibleCols) ? '&columns=' . rawurlencode(implode(',', $visibleCols)) : '';
         $actionQueryString = $actionParam !== '' ? '&action=' . rawurlencode($actionParam) : '';
         $searchQueryString = '&search=' . urlencode($search);
-        $baseLink = '?model=' . rawurlencode($modelParam) . $actionQueryString . '&perPage=' . $perPage . $searchQueryString . $columnsQueryString;
+        $paymentDirectionQueryString = ($showPaymentDirectionFilter && $paymentDirectionFilter !== '')
+            ? '&payment_direction=' . rawurlencode($paymentDirectionFilter)
+            : '';
+        $baseLink = '?model=' . rawurlencode($modelParam) . $actionQueryString . '&perPage=' . $perPage . $searchQueryString . $columnsQueryString . $paymentDirectionQueryString;
         $resetLink = '?model=' . rawurlencode($modelParam) . $actionQueryString;
 
         $html = '<div class="row" id="dynamicCrudList">';
@@ -840,6 +1043,22 @@ class AutoCrudController extends Controller {
         }
         $html .= '</select>';
         $html .= '</div>';
+
+        if ($showPaymentDirectionFilter) {
+            $html .= '<div class="col-xxl-2 col-md-4">';
+            $html .= '<select name="payment_direction" class="form-select" id="paymentDirectionFilter">';
+            $options = [
+                '' => 'All payments',
+                'outgoing' => 'Outgoing',
+                'incoming' => 'Incoming',
+            ];
+            foreach ($options as $value => $label) {
+                $selected = ($paymentDirectionFilter === (string) $value) ? 'selected' : '';
+                $html .= '<option value="' . htmlspecialchars((string) $value, ENT_QUOTES) . '" ' . $selected . '>' . htmlspecialchars($label) . '</option>';
+            }
+            $html .= '</select>';
+            $html .= '</div>';
+        }
 
         if ($showReimbursementFilter) {
             $html .= '<div class="col-xxl-2 col-md-4">';
@@ -891,6 +1110,9 @@ class AutoCrudController extends Controller {
         $html .= '<div class="flex-shrink-0 d-flex flex-wrap align-items-center gap-2">';
         $html .= '<form method="get" action="export.php" class="d-flex align-items-center gap-2" id="exportForm">';
         $html .= '<input type="hidden" name="model" value="' . $modelEsc . '">';
+        if ($showPaymentDirectionFilter && $paymentDirectionFilter !== '') {
+            $html .= '<input type="hidden" name="payment_direction" value="' . htmlspecialchars($paymentDirectionFilter, ENT_QUOTES) . '">';
+        }
         $html .= '<div class="btn-group">';
         $html .= '<button type="submit" class="btn btn-subtle-success">Export</button>';
         $html .= '<button type="button" class="btn btn-subtle-success dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false"><span class="visually-hidden">Toggle export columns</span></button>';
@@ -910,6 +1132,9 @@ class AutoCrudController extends Controller {
         if ($bulkPaymentUiEnabled) {
             $html .= '<button type="button" class="btn btn-warning" id="bulkPaymentTrigger" data-bs-toggle="modal" data-bs-target="#bulkPaymentModal" disabled><i class="bi bi-cash-coin align-baseline me-1"></i>Record Payment</button>';
         }
+        if ($reimbursementAggregationEnabled) {
+            $html .= '<button type="button" class="btn btn-outline-secondary" id="reimbursementAggregateTrigger" data-bs-toggle="modal" data-bs-target="#reimbursementAggregateModal" disabled><i class="bi bi-arrow-left-right align-baseline me-1"></i>Aggregate Reimbursements</button>';
+        }
         $html .= '<a href="?model=' . $modelEsc . '&action=create" class="btn btn-primary"><i class="bi bi-plus-circle align-baseline me-1"></i>Create</a>';
         $html .= '</div>';
         $html .= '</div>';
@@ -922,6 +1147,16 @@ class AutoCrudController extends Controller {
             }
             $alertCopy = $bulkPaymentMessage !== '' ? htmlspecialchars($bulkPaymentMessage) : ($bulkPaymentState === 'success' ? 'Payments recorded successfully.' : 'Unable to record payments.');
             $html .= '<div class="alert alert-' . $alertType . ' alert-dismissible fade show" role="alert">' . $alertCopy;
+            $html .= '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>';
+            $html .= '</div>';
+        }
+        if ($reimbursementAggregationEnabled && $reimbStatus !== '') {
+            $reimbAlertType = $reimbStatus === 'success' ? 'success' : 'danger';
+            if ($reimbStatus === 'success' && $reimbMessage === '' && $reimbCount > 0) {
+                $reimbMessage = $reimbCount . ' bill' . ($reimbCount === 1 ? '' : 's') . ' aggregated successfully.';
+            }
+            $reimbCopy = $reimbMessage !== '' ? htmlspecialchars($reimbMessage) : ($reimbStatus === 'success' ? 'Debit note created successfully.' : 'Unable to generate debit note.');
+            $html .= '<div class="alert alert-' . $reimbAlertType . ' alert-dismissible fade show" role="alert">' . $reimbCopy;
             $html .= '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>';
             $html .= '</div>';
         }
@@ -971,6 +1206,32 @@ class AutoCrudController extends Controller {
                         $checkboxAttrs .= ' data-bill-amount="' . $formattedAmount . '"';
                     }
                 }
+                if ($this->table === 'bills') {
+                    $companyIdRaw = (int) ($row['company_id'] ?? 0);
+                    $companyLabel = '';
+                    if ($companyIdRaw > 0 && isset($relationMaps['company_id']['options'][$companyIdRaw])) {
+                        $companyLabel = (string) $relationMaps['company_id']['options'][$companyIdRaw];
+                    }
+                    if ($companyLabel === '' && $companyIdRaw > 0) {
+                        $companyLabel = 'Company #' . $companyIdRaw;
+                    }
+                    if ($companyIdRaw > 0) {
+                        $checkboxAttrs .= ' data-company-id="' . htmlspecialchars((string) $companyIdRaw, ENT_QUOTES) . '"';
+                        $checkboxAttrs .= ' data-company-name="' . htmlspecialchars($companyLabel, ENT_QUOTES) . '"';
+                    } else {
+                        $checkboxAttrs .= ' data-company-id="" data-company-name=""';
+                    }
+                    $orgIdRaw = (int) ($row['org_id'] ?? 0);
+                    if ($orgIdRaw > 0) {
+                        $checkboxAttrs .= ' data-org-id="' . htmlspecialchars((string) $orgIdRaw, ENT_QUOTES) . '"';
+                    }
+                    $isReimb = (int) ($row['is_reimbursement'] ?? 0) === 1 ? '1' : '0';
+                    $checkboxAttrs .= ' data-is-reimbursement="' . $isReimb . '"';
+                    $noteLinked = (int) ($row['reimbursement_note_id'] ?? 0);
+                    if ($noteLinked > 0) {
+                        $checkboxAttrs .= ' data-reimbursement-note="' . htmlspecialchars((string) $noteLinked, ENT_QUOTES) . '"';
+                    }
+                }
                 $html .= '<td><div class="form-check"><input class="form-check-input" type="checkbox" data-crud-check' . $checkboxAttrs . '><label class="form-check-label"></label></div></td>';
                 $html .= '<td class="text-end">';
                 $html .= '<div class="dropdown dropend">';
@@ -1010,7 +1271,12 @@ class AutoCrudController extends Controller {
                     if ($col === 'status' && $this->schemaHasField('status')) {
                         $html .= '<td>' . $this->formatStatusBadge($row['status'] ?? null) . '</td>';
                     } else {
-                        $html .= '<td>' . htmlspecialchars($displayValue, ENT_QUOTES) . '</td>';
+                        if ($this->isFileField($col) && $displayValue !== '') {
+                            $fileLink = $this->buildFileLink((string) $val);
+                            $html .= '<td>' . ($fileLink ?? htmlspecialchars($displayValue, ENT_QUOTES)) . '</td>';
+                        } else {
+                            $html .= '<td>' . htmlspecialchars($displayValue, ENT_QUOTES) . '</td>';
+                        }
                     }
                 }
                 if ($showAuditColumn) {
@@ -1064,11 +1330,24 @@ class AutoCrudController extends Controller {
             }
         }
 
+        if ($reimbursementAggregationEnabled) {
+            if (method_exists($this, 'buildReimbursementAggregationModal')) {
+                $html .= $this->buildReimbursementAggregationModal($modelParam);
+            }
+            if (method_exists($this, 'buildReimbursementAggregationScript')) {
+                $html .= $this->buildReimbursementAggregationScript();
+            }
+        }
+
         return $html;
     }
 
     protected function buildSinglePaymentLink(array $row, array $meta): ?string
     {
+        /**
+         * Title: Build single payment link
+         * Description: Creates a prefilled payments route for a row based on payment source metadata.
+         */
         $rowId = (int) ($row['id'] ?? 0);
         if ($rowId <= 0) {
             return null;
@@ -1086,11 +1365,19 @@ class AutoCrudController extends Controller {
         return '?' . $query;
     }
 
+    /**
+     * Title: Resolve payment source meta
+     * Description: Chooses payment source configuration based on current table/module name.
+     */
     protected function getPaymentSourceMeta(): ?array
     {
         return $this->paymentSourceMetaFor($this->table);
     }
 
+    /**
+     * Title: Payment source meta by table
+     * Description: Returns metadata that maps source tables to payment configuration for bulk/single payments.
+     */
     protected function paymentSourceMetaFor(string $table): ?array
     {
         switch ($table) {
@@ -1101,25 +1388,95 @@ class AutoCrudController extends Controller {
                     'plural_label' => 'bills',
                     'amount_field' => 'net_payable',
                     'vendor_field' => 'vendor_id',
-                    'vendor_fallback_field' => 'consignee_id',
                     'payment_fk' => 'bill_id',
+                    'org_field' => 'org_id',
+                    'company_field' => 'company_id',
                     'default_payment_type' => 'bill_payment',
+                    'default_payment_direction' => 'outgoing',
+                    'default_settlement_for' => 'vendor_bill',
+                    'default_counterparty_type' => 'vendor',
                 ];
-            case 'purchases':
+            case 'debit_notes':
                 return [
-                    'table' => 'purchases',
-                    'label' => 'purchase',
-                    'plural_label' => 'purchases',
-                    'amount_field' => 'total_payable',
-                    'vendor_field' => 'vendor_id',
-                    'payment_fk' => 'purchase_id',
+                    'table' => 'debit_notes',
+                    'label' => 'debit note',
+                    'plural_label' => 'debit notes',
+                    'amount_field' => 'net_receivable',
+                    'vendor_field' => null,
+                    'counterparty_field' => 'company_id',
+                    'intercompany_amount_field' => 'net_receivable',
+                    'payment_fk' => 'debit_note_id',
                     'default_payment_type' => 'bill_payment',
+                    'default_payment_direction' => 'incoming',
+                    'default_settlement_for' => 'intercompany_debit_note',
+                    'default_counterparty_type' => 'intercompany',
                 ];
             default:
                 return null;
         }
     }
 
+    /**
+     * Title: Get schema options
+     * Description: Pulls option list for a field from the provided schema with a fallback list.
+     */
+    protected function schemaOptionsForField(array $schema, string $field, array $fallback = []): array
+    {
+        $options = [];
+        $rawOptions = $schema['fields'][$field]['options'] ?? [];
+        if (is_array($rawOptions) && !empty($rawOptions)) {
+            foreach ($rawOptions as $key => $option) {
+                if (is_array($option)) {
+                    $value = isset($option['value']) ? (string) $option['value'] : null;
+                    if ($value === null || $value === '') {
+                        continue;
+                    }
+                    $label = (string) ($option['label'] ?? $value);
+                    $options[$value] = $label;
+                } else {
+                    if (is_string($key) && !is_int($key)) {
+                        $value = (string) $key;
+                        $label = (string) $option;
+                    } else {
+                        $value = (string) $option;
+                        $label = (string) $option;
+                    }
+                    if ($value === '') {
+                        continue;
+                    }
+                    $options[$value] = $label;
+                }
+            }
+        }
+        if (empty($options)) {
+            $options = $fallback;
+        }
+        return $options;
+    }
+
+    /**
+     * Title: Get schema default
+     * Description: Chooses a default value for a field using configured defaults, fallbacks, or first option.
+     */
+    protected function schemaDefaultForField(array $schema, string $field, array $options, ?string $fallback = null): ?string
+    {
+        if (empty($options)) {
+            return null;
+        }
+        $configured = $schema['fields'][$field]['default'] ?? null;
+        if ($configured !== null && isset($options[$configured])) {
+            return $configured;
+        }
+        if ($fallback !== null && isset($options[$fallback])) {
+            return $fallback;
+        }
+        return array_key_first($options);
+    }
+
+    /**
+     * Title: Return relation details
+     * Description: Provides related record info for belongsTo detail panels via JSON, with access checks.
+     */
     public function relationDetails(): void
     {
         header('Content-Type: application/json; charset=UTF-8');
@@ -1219,6 +1576,10 @@ class AutoCrudController extends Controller {
                 'type' => $relationType,
                 'options' => $options,
             ];
+                /**
+                 * Title: Get schema options
+                 * Description: Pulls option list for a field from the provided schema with a fallback list.
+                 */
         }
         return $mappings;
     }
@@ -1251,6 +1612,10 @@ class AutoCrudController extends Controller {
         }
         if ($this->relationHasColumn($table, 'status')) {
             $conditions[] = '(status = 1 OR status IS NULL)';
+        }
+
+        if (!$this->relationTableExists($table)) {
+            return $cache[$cacheKey] = [];
         }
 
         $selectParts = array_map(static function ($column) {
@@ -1295,6 +1660,10 @@ class AutoCrudController extends Controller {
             return $cache[$key];
         }
 
+        if (!$this->relationTableExists($table)) {
+            return $cache[$key] = false;
+        }
+
         require_once __DIR__ . '/Database.php';
         $pdo = Database::getInstance()->getConnection();
         $stmt = $pdo->prepare('SHOW COLUMNS FROM `' . $table . '` LIKE :column');
@@ -1302,6 +1671,30 @@ class AutoCrudController extends Controller {
         return $cache[$key] = (bool) $stmt->fetch();
     }
 
+    protected function relationTableExists(string $table): bool
+    {
+        static $cache = [];
+        $table = strtolower(trim($table));
+        if ($table === '') {
+            return false;
+        }
+        if (isset($cache[$table])) {
+            return $cache[$table];
+        }
+
+        require_once __DIR__ . '/Database.php';
+        $pdo = Database::getInstance()->getConnection();
+        $stmt = $pdo->prepare('SHOW TABLES LIKE :table');
+        $stmt->execute(['table' => $table]);
+        $exists = (bool) $stmt->fetchColumn();
+        $cache[$table] = $exists;
+        return $exists;
+    }
+
+    /**
+     * Title: Format relation value
+     * Description: Converts foreign key values to human labels, handling has-many lists and single option lookups.
+     */
     protected function formatRelationValue(string $type, $rawValue, array $options): string
     {
         if ($type === 'hasmany') {
@@ -1320,6 +1713,10 @@ class AutoCrudController extends Controller {
         return (string) ($options[$key] ?? $key);
     }
 
+    /**
+     * Title: Format field display
+     * Description: Renders a value using schema options, boolean labels, or stringification for listing/detail views.
+     */
     protected function formatFieldDisplayValue(string $field, $value): string
     {
         if ($value === null || $value === '') {
@@ -1339,6 +1736,10 @@ class AutoCrudController extends Controller {
             $labels = array_values(array_filter($labels, function ($label) {
                 return $label !== null && $label !== '';
             }));
+                /**
+                 * Title: Get schema default
+                 * Description: Determines the default value for a field using schema config, option keys, or a fallback.
+                 */
             if (!empty($labels)) {
                 return implode(', ', $labels);
             }
@@ -1352,7 +1753,15 @@ class AutoCrudController extends Controller {
 
         return $this->stringifyValue($value);
     }
+        /**
+         * Title: Return relation details
+         * Description: Outputs related records for AJAX relation lookups with optional filters and pagination.
+         */
 
+    /**
+     * Title: Normalize option values
+     * Description: Ensures option values are in array form, splitting comma-separated strings when allowed.
+     */
     protected function normalizeOptionValues($value, array $fieldMeta): array
     {
         if (is_array($value)) {
@@ -1367,6 +1776,10 @@ class AutoCrudController extends Controller {
         return [(string) $value];
     }
 
+    /**
+     * Title: Match option label
+     * Description: Finds the label for a given option value within schema-defined options.
+     */
     protected function matchOptionLabel(array $options, $value): ?string
     {
         foreach ($options as $option) {
@@ -1381,12 +1794,82 @@ class AutoCrudController extends Controller {
         return null;
     }
 
+    /**
+     * Title: Check file field
+     * Description: Determines whether a schema field is configured as a file input/type.
+     */
+    protected function isFileField(string $field): bool
+    {
+        $meta = $this->schema['fields'][$field] ?? null;
+        if ($meta === null) {
+            return false;
+        }
+        $input = strtolower($meta['input'] ?? '');
+        $type = strtolower($meta['type'] ?? '');
+        return $input === 'file' || $type === 'file';
+    }
+
+    /**
+     * Title: Build file link
+     * Description: Sanitizes and converts a stored file path to a download/view anchor respecting base URL settings.
+     */
+    protected function buildFileLink(string $value): ?string
+    {
+        $trimmed = trim($value);
+        if ($trimmed === '') {
+            return null;
+        }
+        if (preg_match('/^(javascript:|data:)/i', $trimmed)) {
+            return null;
+        }
+        $isAbsolute = preg_match('#^https?://#i', $trimmed) === 1;
+        if ($isAbsolute) {
+            $url = $trimmed;
+        } else {
+            $base = rtrim($this->getBaseUrl(), '/');
+            $url = $base . '/' . ltrim($trimmed, '/');
+        }
+        $path = parse_url($trimmed, PHP_URL_PATH) ?: $trimmed;
+        $label = basename($path) ?: 'Download';
+        $safeUrl = htmlspecialchars($url, ENT_QUOTES);
+        $safeLabel = htmlspecialchars($label, ENT_QUOTES);
+        return '<a href="' . $safeUrl . '" target="_blank" rel="noopener" download>' . $safeLabel . '</a>';
+    }
+
+    /**
+     * Title: Resolve base URL
+     * Description: Loads and normalizes the application base_url from config for constructing relative links.
+     */
+    protected function getBaseUrl(): string
+    {
+        static $baseUrl = null;
+        if ($baseUrl !== null) {
+            return $baseUrl;
+        }
+        $configPath = __DIR__ . '/../../config/config.php';
+        $config = file_exists($configPath) ? include $configPath : [];
+        $base = $config['app']['base_url'] ?? '/';
+        $normalized = '/' . trim($base, '/');
+        if ($normalized === '//') {
+            $normalized = '/';
+        }
+        return $baseUrl = $normalized;
+    }
+
+    /**
+     * Title: Format boolean label
+     * Description: Normalizes truthy/falsy inputs into Yes/No labels for display.
+     */
     protected function formatBooleanLabel($value): string
     {
         $truthy = in_array($value, [true, 1, '1', 'true', 'yes'], true);
         return $truthy ? 'Yes' : 'No';
     }
 
+    /**
+     * Title: Format status badge
+     * Description: Wraps a status value in a styled badge, defaulting to Active/Inactive when empty.
+     */
     protected function formatStatusBadge($value): string
     {
         $label = $this->formatFieldDisplayValue('status', $value);
@@ -1396,6 +1879,10 @@ class AutoCrudController extends Controller {
         return '<span class="badge ' . $badgeClass . '">' . htmlspecialchars($caption, ENT_QUOTES) . '</span>';
     }
 
+    /**
+     * Title: Stringify value
+     * Description: Converts scalars, arrays, or objects to displayable strings with minimal formatting.
+     */
     protected function stringifyValue($value): string
     {
         if (is_scalar($value)) {
@@ -1658,6 +2145,24 @@ class AutoCrudController extends Controller {
             return;
         }
         AccountVoucherIntegration::deactivate($this->schema, $rowId, $this->model->db);
+    }
+
+    protected function syncPaymentVoucherRecord(int $paymentId, ?int $userId = null): void
+    {
+        if ($paymentId <= 0) {
+            return;
+        }
+        $paymentSchema = $this->loadSchemaByModel('payments') ?: [];
+        if (empty($paymentSchema['accounts_integration_voucher'])) {
+            return;
+        }
+        $stmt = $this->model->db->prepare('SELECT * FROM payments WHERE id = ?');
+        $stmt->execute([$paymentId]);
+        $record = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$record) {
+            return;
+        }
+        AccountVoucherIntegration::sync($paymentSchema, $record, $this->model->db, $userId);
     }
 
     protected function syncHasManyRelations(int $parentId, array $requestData): void
@@ -2107,6 +2612,10 @@ class AutoCrudController extends Controller {
         return implode(',', $value);
     }
 
+    /**
+     * Title: Merge uploaded files
+     * Description: Persists incoming file uploads, reuses existing file paths when absent, and returns merged data.
+     */
     protected function mergeUploadedFiles(array $data, ?int $recordId = null): array
     {
         $fields = $this->fileUploadFields();
@@ -2138,6 +2647,10 @@ class AutoCrudController extends Controller {
         return $data;
     }
 
+    /**
+     * Title: Detect file fields
+     * Description: Scans schema for fields marked as file input/type and returns their names.
+     */
     protected function fileUploadFields(): array
     {
         $fields = [];
@@ -2151,6 +2664,10 @@ class AutoCrudController extends Controller {
         return $fields;
     }
 
+    /**
+     * Title: Save uploaded file
+     * Description: Stores an uploaded file under public/uploads/YYYY/MM with a random filename and returns its path.
+     */
     protected function persistUploadedFile(string $field, array $file): ?string
     {
         $root = dirname(__DIR__, 2);
@@ -2245,6 +2762,9 @@ class AutoCrudController extends Controller {
         static $cache = [];
         if (isset($cache[$table])) {
             return $cache[$table];
+        }
+        if (!$this->relationTableExists($table)) {
+            return $cache[$table] = 'id';
         }
         $pdo = Database::getInstance()->getConnection();
         $stmt = $pdo->query('SHOW COLUMNS FROM `' . $table . '`');

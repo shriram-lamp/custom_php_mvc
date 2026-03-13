@@ -5,6 +5,7 @@
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "ID", "form": false, "list": false },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm" },
     "org_bank_detail_id": { "type": "int", "relation": "belongsTo","option_text":"bank_name,account_name,account_number", "model": "org_bank_details", "caption": "Organisation Bank" },
     "mode_name": { "type": "varchar", "length": 150, "caption": "Mode Name" },
     "mode_type": {

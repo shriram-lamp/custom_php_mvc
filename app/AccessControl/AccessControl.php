@@ -18,6 +18,8 @@ class AccessControl {
             'voucherTypes' => true,
             'listVouchers' => true,
             'showVoucher' => true,
+            'aggregateReimbursements' => false,
+            'bulkPayment' => false,
         ],
         'create' =>  [
             'index' => true,
@@ -34,6 +36,8 @@ class AccessControl {
             'showVoucher' => true,
             'saveVoucherType' => true,
             'createVoucher' => true,
+            'aggregateReimbursements' => true,
+            'bulkPayment' => true,
         ],
         'edit' =>  [
             'index' => true,
@@ -50,6 +54,8 @@ class AccessControl {
             'showVoucher' => true,
             'saveVoucherType' => true,
             'createVoucher' => true,
+            'aggregateReimbursements' => true,
+            'bulkPayment' => true,
         ],
         'delete' =>  [
             'index' => true,
@@ -66,6 +72,8 @@ class AccessControl {
             'showVoucher' => true,
             'saveVoucherType' => false,
             'createVoucher' => false,
+            'aggregateReimbursements' => true,
+            'bulkPayment' => true,
         ],
         'all' =>  [
             'index' => true,
@@ -82,6 +90,8 @@ class AccessControl {
             'showVoucher' => true,
             'saveVoucherType' => true,
             'createVoucher' => true,
+            'aggregateReimbursements' => true,
+            'bulkPayment' => true,
         ],
     ];
     

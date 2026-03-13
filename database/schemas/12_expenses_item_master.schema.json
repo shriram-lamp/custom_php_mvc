@@ -1,7 +1,7 @@
 {
   "module": "expenses_item_master",
   "table": "expenses_item_master",
-  "caption": "Expenses Item Master",
+  "caption": "Office Expenses",
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "ID", "form": false, "list": false },

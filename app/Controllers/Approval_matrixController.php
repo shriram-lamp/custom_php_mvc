@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../Core/Controller.php';
 require_once __DIR__ . '/../Core/Database.php';
 require_once __DIR__ . '/../AccessControl/AccessControl.php';
+require_once __DIR__ . '/../Core/AutoCrudController.php';
 
 use PDO;
 
@@ -25,7 +26,6 @@ class Approval_matrixController extends Controller
 
         $content = $this->renderView('approval_matrix/index', [
             'modules' => $this->getAvailableModules(),
-            'organisations' => $this->getOrganisations(),
             'roles' => $this->getRoles(),
             'users' => $this->getUsers(),
             'matrixEntries' => $this->getMatrixEntries(),
@@ -60,8 +60,8 @@ class Approval_matrixController extends Controller
         }
 
         $payload = $this->sanitizeMatrixPayload($_POST);
-        if (empty($payload['module']) || empty($payload['org_id']) || empty($payload['level'])) {
-            $this->flash('error', 'Module, organisation, and level are required.');
+        if (empty($payload['module']) || empty($payload['level'])) {
+            $this->flash('error', 'Module and level are required.');
             $this->redirectToIndex();
         }
         if (empty($payload['user_id']) && empty($payload['role_id'])) {
@@ -149,7 +149,7 @@ class Approval_matrixController extends Controller
             'user_id' => $this->nullableInt($input['user_id'] ?? null),
             'role_id' => $this->nullableInt($input['role_id'] ?? null),
             'module' => strtolower(trim((string)($input['module'] ?? ''))),
-            'org_id' => (int)($input['org_id'] ?? 0),
+            'org_id' => (int)($this->currentOrgId() ?? 0),
             'level' => max(1, (int)($input['level'] ?? 0)),
             'status' => 1,
             'is_deleted' => 0,
@@ -191,6 +191,65 @@ class Approval_matrixController extends Controller
 
     private function getAvailableModules(): array
     {
+        $operationEntries = $this->getOperationsMenuEntries();
+        $modules = [];
+        foreach ($operationEntries as $entry) {
+            $moduleKey = strtolower(trim((string)($entry['module'] ?? '')));
+            if ($moduleKey === '') {
+                continue;
+            }
+            $modules[$moduleKey] = [
+                'module' => $moduleKey,
+                'label' => $entry['label'] ?? $entry['caption'] ?? ucfirst($moduleKey),
+            ];
+        }
+
+        if (empty($modules)) {
+            return $this->fallbackModulesFromSchemas();
+        }
+
+        ksort($modules);
+        return array_values($modules);
+    }
+
+    private function getOperationsMenuEntries(): array
+    {
+        $menuPath = __DIR__ . '/../../config/menu.php';
+        if (!file_exists($menuPath)) {
+            return [];
+        }
+        $menu = include $menuPath;
+        if (!is_array($menu)) {
+            return [];
+        }
+
+        foreach ($menu as $item) {
+            if (($item['key'] ?? '') === 'operations') {
+                return $this->flattenMenuChildren($item['children'] ?? []);
+            }
+        }
+        return [];
+    }
+
+    private function flattenMenuChildren(array $children): array
+    {
+        $collected = [];
+        foreach ($children as $child) {
+            if (!is_array($child)) {
+                continue;
+            }
+            if (!empty($child['module'])) {
+                $collected[] = $child;
+            }
+            if (!empty($child['children']) && is_array($child['children'])) {
+                $collected = array_merge($collected, $this->flattenMenuChildren($child['children']));
+            }
+        }
+        return $collected;
+    }
+
+    private function fallbackModulesFromSchemas(): array
+    {
         $modelsDir = __DIR__ . '/../Core/models/*.schema.json';
         $modules = [];
         foreach (glob($modelsDir) as $path) {
@@ -208,12 +267,6 @@ class Approval_matrixController extends Controller
         return array_values($modules);
     }
 
-    private function getOrganisations(): array
-    {
-        $stmt = $this->db->query('SELECT id, firm_name FROM organisations WHERE is_deleted = 0 OR is_deleted IS NULL ORDER BY firm_name');
-        return $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
-    }
-
     private function getRoles(): array
     {
         $stmt = $this->db->query('SELECT id, name FROM roles WHERE is_deleted = 0 OR is_deleted IS NULL ORDER BY name');
@@ -228,15 +281,22 @@ class Approval_matrixController extends Controller
 
     private function getMatrixEntries(): array
     {
+        $orgId = (int) ($this->currentOrgId() ?? 0);
         $sql = 'SELECT am.*, u.username AS user_name, r.name AS role_name, o.firm_name AS org_name
                 FROM approval_matrix am
                 LEFT JOIN users u ON am.user_id = u.id
                 LEFT JOIN roles r ON am.role_id = r.id
                 LEFT JOIN organisations o ON am.org_id = o.id
-                WHERE am.is_deleted = 0
-                ORDER BY am.module, am.level';
-        $stmt = $this->db->query($sql);
-        return $stmt ? $stmt->fetchAll(PDO::FETCH_ASSOC) : [];
+                WHERE am.is_deleted = 0';
+        $params = [];
+        if ($orgId > 0) {
+            $sql .= ' AND am.org_id = :org_id';
+            $params['org_id'] = $orgId;
+        }
+        $sql .= ' ORDER BY am.module, am.level';
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
 
     private function getApprovalLines(): array

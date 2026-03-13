@@ -1,0 +1,112 @@
+{
+  "module": "debit_notes",
+  "table": "debit_notes",
+  "caption": "Inter-Company Debit Notes",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Debit Note ID", "form": false, "list": false },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Issuing Firm" },
+    "company_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "companies",
+      "caption": "Company",
+      "nullable": true
+    },
+    "source_bill_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "bills",
+      "caption": "Source Bill",
+      "nullable": true
+    },
+    "source_purchase_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "purchases",
+      "caption": "Source Purchase",
+      "nullable": true
+    },
+    "reference_no": { "type": "varchar", "length": 100, "caption": "Debit Note #" },
+    "issue_date": { "type": "date", "caption": "Issue Date", "default_today": true },
+    "due_date": {
+      "type": "date",
+      "caption": "Due Date",
+      "default_from_field": "issue_date",
+      "default_offset_days": 7
+    },
+    "base_amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Base Amount" },
+    "tax_total": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Tax Total" },
+    "net_receivable": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Net Receivable" },
+    "status": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "draft", "label": "Draft" },
+        { "value": "issued", "label": "Issued" },
+        { "value": "settled", "label": "Settled" },
+        { "value": "cancelled", "label": "Cancelled" }
+      ],
+      "default": "draft",
+      "caption": "Status"
+    },
+    "settlement_date": { "type": "date", "caption": "Settlement Date", "nullable": true },
+    "notes": { "type": "text", "caption": "Notes", "nullable": true },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted",
+      "form": false,
+      "list": false
+    },
+    "created": { "type": "timestamp", "default": "CURRENT_TIMESTAMP", "caption": "Created", "form": false, "list": false },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated",
+      "form": false,
+      "list": false
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By", "form": false, "list": false },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By", "form": false, "list": false }
+  },
+  "required": [
+    "org_id",
+    "reference_no",
+    "issue_date",
+    "base_amount",
+    "net_receivable"
+  ],
+  "tax_integration": {
+    "enabled": true,
+    "mode": "multiple",
+    "taxable_field": "base_amount",
+    "total_field": "net_receivable",
+    "tax_total_field": "tax_total",
+    "after_field": "base_amount",
+    "scale": 2,
+    "percent_scale": 4,
+    "default_rates": []
+  },
+  "accounts_integration": true,
+    "accounts_integration_voucher": {
+    "voucher_type": "debit_note",
+    "date_field": "issue_date",
+    "amount_field": "net_receivable",
+    "party_model": "companies",
+    "party_field": "company_id",
+    "description_fields": ["reference_no"]
+  },
+  "intercompany_linking": {
+    "source_bill_field": "source_bill_id",
+    "source_purchase_field": "source_purchase_id",
+    "counterparty_field": "company_id"
+  }
+}
