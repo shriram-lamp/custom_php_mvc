@@ -5,13 +5,20 @@ require_once __DIR__ . '/../Core/Database.php';
 
 class BillsController extends AutoCrudController
 {
-    private PDO $db;
-    private ?array $paymentSchema = null;
+    protected PDO $db;
+    protected ?array $paymentSchema = null;
+    protected string $billTable;
 
-    public function __construct()
+    public function __construct(string $modelName = 'Bills', ?string $billTable = null)
     {
-        parent::__construct('Bills');
+        parent::__construct($modelName);
         $this->db = Database::getInstance()->getConnection();
+        $this->billTable = $billTable ?: $this->table;
+    }
+
+    protected function billTableSql(): string
+    {
+        return '`' . str_replace('`', '', $this->billTable) . '`';
     }
 
     public function aggregateReimbursements(): void
@@ -53,17 +60,20 @@ class BillsController extends AutoCrudController
 
         $ids = array_values($recordIds);
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $requiresCompany = $this->relationHasColumn($this->billTable, 'company_id');
         $columns = [
             'id',
             'org_id',
-            'company_id',
             'base_amount',
             'tax_total',
             'net_payable',
             'is_reimbursement',
             'reimbursement_note_id'
         ];
-        $sql = 'SELECT ' . implode(',', $columns) . ' FROM bills WHERE id IN (' . $placeholders . ')';
+        if ($requiresCompany) {
+            $columns[] = 'company_id';
+        }
+        $sql = 'SELECT ' . implode(',', $columns) . ' FROM ' . $this->billTableSql() . ' WHERE id IN (' . $placeholders . ')';
         if ($this->schemaHasField('is_deleted')) {
             $sql .= ' AND (is_deleted = 0 OR is_deleted IS NULL)';
         }
@@ -87,17 +97,19 @@ class BillsController extends AutoCrudController
                 $this->redirectAfterReimbursement('error', 'One or more bills are already linked to a debit note.');
             }
             $billCompanyId = (int) ($record['company_id'] ?? 0);
-            if ($billCompanyId <= 0) {
-                $this->redirectAfterReimbursement('error', 'Selected bills are missing company information.');
-            }
             $billOrgId = (int) ($record['org_id'] ?? 0);
             if ($billOrgId <= 0) {
                 $this->redirectAfterReimbursement('error', 'Selected bills are missing firm information.');
             }
-            if ($companyId === null) {
-                $companyId = $billCompanyId;
-            } elseif ($companyId !== $billCompanyId) {
-                $this->redirectAfterReimbursement('error', 'Select bills belonging to the same company.');
+            if ($requiresCompany) {
+                if ($billCompanyId <= 0) {
+                    $this->redirectAfterReimbursement('error', 'Selected bills are missing company information.');
+                }
+                if ($companyId === null) {
+                    $companyId = $billCompanyId;
+                } elseif ($companyId !== $billCompanyId) {
+                    $this->redirectAfterReimbursement('error', 'Select bills belonging to the same company.');
+                }
             }
             if ($orgId === null) {
                 $orgId = $billOrgId;
@@ -109,7 +121,7 @@ class BillsController extends AutoCrudController
             $netTotal += (float) ($record['net_payable'] ?? 0);
         }
 
-        if ($orgId === null || $companyId === null) {
+        if ($orgId === null || ($requiresCompany && $companyId === null)) {
             $this->redirectAfterReimbursement('error', 'Invalid selection.');
         }
 
@@ -118,7 +130,7 @@ class BillsController extends AutoCrudController
         $noteText .= 'Bills: #' . implode(', #', $ids);
         $insertSql = 'INSERT INTO debit_notes (org_id, company_id, reference_no, issue_date, due_date, base_amount, tax_total, net_receivable, status, notes, createdby, updatedby) '
             . 'VALUES (:org_id, :company_id, :reference_no, :issue_date, :due_date, :base_amount, :tax_total, :net_receivable, :status, :notes, :createdby, :updatedby)';
-        $updateSql = 'UPDATE bills SET reimbursement_note_id = :note_id WHERE id = :id';
+        $updateSql = 'UPDATE ' . $this->billTableSql() . ' SET reimbursement_note_id = :note_id WHERE id = :id';
         $debitNoteId = null;
 
         try {
@@ -126,7 +138,7 @@ class BillsController extends AutoCrudController
             $insert = $this->db->prepare($insertSql);
             $insert->execute([
                 'org_id' => $orgId,
-                'company_id' => $companyId,
+                'company_id' => $companyId > 0 ? $companyId : null,
                 'reference_no' => $referenceNo,
                 'issue_date' => $issueDate,
                 'due_date' => $dueDate,
@@ -160,7 +172,7 @@ class BillsController extends AutoCrudController
         $this->redirectAfterReimbursement('success', 'Debit note #' . $referenceNo . ' created.', count($ids));
     }
 
-    private function syncReimbursementDebitNoteVoucher(int $debitNoteId, ?int $userId): void
+    protected function syncReimbursementDebitNoteVoucher(int $debitNoteId, ?int $userId): void
     {
         if ($debitNoteId <= 0) {
             return;
@@ -181,6 +193,7 @@ class BillsController extends AutoCrudController
     protected function buildBulkPaymentModal(string $modelParam): string
     {
         $actionUrl = '?model=' . rawurlencode($modelParam) . '&action=bulkPayment';
+        $requiresCompany = $this->schemaHasField('company_id');
         $paymentModes = $this->fetchActivePairs('payment_mode_master', 'mode_name');
         $paymentTypes = $this->getPaymentTypeOptions();
         $paymentDirections = $this->getPaymentFieldOptions('payment_direction', [
@@ -205,7 +218,7 @@ class BillsController extends AutoCrudController
 
         ob_start();
         ?>
-        <div class="modal fade" id="bulkPaymentModal" tabindex="-1" aria-labelledby="bulkPaymentModalLabel" aria-hidden="true">
+        <div class="modal fade" id="bulkPaymentModal" data-bulk-require-company="<?= $requiresCompany ? '1' : '0' ?>" tabindex="-1" aria-labelledby="bulkPaymentModalLabel" aria-hidden="true">
             <div class="modal-dialog modal-lg modal-dialog-scrollable">
                 <div class="modal-content">
                     <form method="post" action="<?= htmlspecialchars($actionUrl, ENT_QUOTES) ?>" id="bulkPaymentForm">
@@ -301,14 +314,14 @@ class BillsController extends AutoCrudController
                                     </div>
                                 </div>
                                 <div class="col-md-6 d-none" data-debit-note-field>
-                                    <label class="form-label">Debit Note<span class="text-danger">*</span></label>
+                                    <label class="form-label">Reimbursement<span class="text-danger">*</span></label>
                                     <select name="debit_note_id" class="form-select" data-debit-note-input>
-                                        <option value="">Select debit note</option>
+                                        <option value="">Select reimbursement</option>
                                         <?php foreach ($debitNotes as $id => $label): ?>
                                             <option value="<?= htmlspecialchars((string) $id, ENT_QUOTES) ?>"><?= htmlspecialchars($label) ?></option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <div class="form-text">Required when settling inter-company debit notes.</div>
+                                    <div class="form-text">Required when settling inter-company reimbursements.</div>
                                 </div>
                             </div>
                         </div>
@@ -346,6 +359,7 @@ class BillsController extends AutoCrudController
     var settlementSelect=modal.querySelector('[data-settlement-select]');
     var intercompanyFields=modal.querySelectorAll('[data-intercompany-field]');
     var debitNoteFields=modal.querySelectorAll('[data-debit-note-field]');
+    var requireCompany=modal.getAttribute('data-bulk-require-company')==='1';
 
     function formatAmount(value){
         return (Math.round(value*100)/100).toFixed(2);
@@ -391,18 +405,24 @@ class BillsController extends AutoCrudController
             }else if(data.orgId!==orgAttr && !data.error){
                 data.error='Select bills from the same firm.';
             }
-            if(compAttr===''){
-                if(!data.error){data.error='Selected bills are missing company information.';}
-            }else if(data.companyId===null){
+            if(requireCompany){
+                if(compAttr===''){
+                    if(!data.error){data.error='Selected bills are missing company information.';}
+                }else if(data.companyId===null){
+                    data.companyId=compAttr;
+                }else if(data.companyId!==compAttr && !data.error){
+                    data.error='Select bills for a single company.';
+                }
+            }else if(data.companyId===null&&compAttr!==''){
                 data.companyId=compAttr;
-            }else if(data.companyId!==compAttr && !data.error){
-                data.error='Select bills for a single company.';
             }
             if(!data.companyName){
                 if(nameAttr!==''){
                     data.companyName=nameAttr;
                 }else if(compAttr!==''){
                     data.companyName='Company #'+compAttr;
+                }else if(!requireCompany){
+                    data.companyName='N/A';
                 }
             }
         });
@@ -493,17 +513,18 @@ HTML;
         $today = date('Y-m-d');
         $dueDefault = date('Y-m-d', strtotime('+7 days'));
         $reference = 'RB-' . date('ymd-His');
+        $requiresCompany = $this->relationHasColumn($this->billTable, 'company_id');
 
         ob_start();
         ?>
-        <div class="modal fade" id="reimbursementAggregateModal" tabindex="-1" aria-labelledby="reimbursementAggregateLabel" aria-hidden="true">
+        <div class="modal fade" id="reimbursementAggregateModal" data-reimb-require-company="<?= $requiresCompany ? '1' : '0' ?>" tabindex="-1" aria-labelledby="reimbursementAggregateLabel" aria-hidden="true">
             <div class="modal-dialog modal-lg modal-dialog-scrollable">
                 <div class="modal-content">
                     <form method="post" action="<?= htmlspecialchars($actionUrl, ENT_QUOTES) ?>" id="reimbursementAggregateForm">
                         <div class="modal-header">
                             <div>
-                                <h5 class="modal-title" id="reimbursementAggregateLabel">Generate Debit Note</h5>
-                                <p class="mb-0 text-muted small">Aggregate reimbursement bills into a single company debit note.</p>
+                                <h5 class="modal-title" id="reimbursementAggregateLabel">Generate Reimbursement</h5>
+                                <p class="mb-0 text-muted small">Aggregate reimbursement bills into a single company reimbursement.</p>
                             </div>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
@@ -540,13 +561,13 @@ HTML;
                                 </div>
                                 <div class="col-12">
                                     <label class="form-label">Notes</label>
-                                    <textarea name="notes" class="form-control" rows="3" placeholder="Optional note for the debit note"></textarea>
+                                    <textarea name="notes" class="form-control" rows="3" placeholder="Optional note for the reimbursement"></textarea>
                                 </div>
                             </div>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-link" data-bs-dismiss="modal">Cancel</button>
-                            <button type="submit" class="btn btn-primary" data-reimb-submit disabled>Create Debit Note</button>
+                            <button type="submit" class="btn btn-primary" data-reimb-submit disabled>Create Reimbursement</button>
                         </div>
                     </form>
                 </div>
@@ -572,6 +593,7 @@ HTML;
     var warning=modal.querySelector('[data-reimb-warning]');
     var listTarget=modal.querySelector('[data-reimb-list]');
     var submitBtn=modal.querySelector('[data-reimb-submit]');
+    var requireCompany=modal.getAttribute('data-reimb-require-company')==='1';
 
     function formatAmount(value){
         var num=Number(value);
@@ -594,11 +616,21 @@ HTML;
             var orgId=cb.getAttribute('data-org-id')||'';
             if(!isReimb){data.error='Only reimbursement bills can be aggregated.';}
             if(noteId&&noteId!=='0'){data.error='Some bills are already linked to a debit note.';}
-            if(!companyId){data.error='Selected bills are missing company information.';}
-            if(data.companyId&&companyId&&data.companyId!==companyId){data.error='Select bills for a single company.';}
+            if(requireCompany){
+                if(!companyId){data.error='Selected bills are missing company information.';}
+                if(data.companyId&&companyId&&data.companyId!==companyId){data.error='Select bills for a single company.';}
+            }
             if(data.orgId&&orgId&&data.orgId!==orgId){data.error='Select bills under the same firm.';}
             if(!data.companyId){data.companyId=companyId;}
-            if(!data.companyName){data.companyName=companyName||('Company #'+companyId);}
+            if(!data.companyName){
+                if(companyName){
+                    data.companyName=companyName;
+                }else if(companyId){
+                    data.companyName='Company #'+companyId;
+                }else if(!requireCompany){
+                    data.companyName='N/A';
+                }
+            }
             if(!data.orgId){data.orgId=orgId;}
             if(data.samples.length<5){data.samples.push(id);}
         });
@@ -666,7 +698,7 @@ HTML;
 
     protected function redirectAfterReimbursement(string $status, string $message = '', int $count = 0): void
     {
-        $modelParam = $_POST['model'] ?? ($_GET['model'] ?? 'bills');
+        $modelParam = $_POST['model'] ?? ($_GET['model'] ?? $this->table);
         $actionParam = $_POST['redirect_action'] ?? ($_GET['redirect_action'] ?? 'dynamic');
         $query = '?model=' . rawurlencode($modelParam) . '&action=' . rawurlencode($actionParam);
         if ($status !== '') {
@@ -686,18 +718,27 @@ HTML;
     {
         $labelColumn = $labelColumn ?: $this->resolveRelationLabelColumn($table);
         $conditions = [];
+        $params = [];
         if ($this->relationHasColumn($table, 'is_deleted')) {
             $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
         }
         if ($this->relationHasColumn($table, 'status')) {
             $conditions[] = '(status = 1 OR status IS NULL)';
         }
+        if ($this->relationHasColumn($table, 'org_id')) {
+            $orgId = $this->activeOrganisationId();
+            if ($orgId !== null) {
+                $conditions[] = '(org_id = :__pairsOrgId OR org_id IS NULL OR org_id = 0)';
+                $params['__pairsOrgId'] = $orgId;
+            }
+        }
         $sql = 'SELECT id, `' . $labelColumn . '` AS label FROM `' . $table . '`';
         if (!empty($conditions)) {
             $sql .= ' WHERE ' . implode(' AND ', $conditions);
         }
         $sql .= ' ORDER BY label';
-        $stmt = $this->db->query($sql);
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $options = [];
         foreach ($rows as $row) {

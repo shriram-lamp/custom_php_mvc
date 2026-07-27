@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../Core/MenuRegistry.php';
 require_once __DIR__ . '/../Core/Database.php';
+require_once __DIR__ . '/../Core/PasswordPolicy.php';
 use App\Core\MenuRegistry;
 
 if (session_status() === PHP_SESSION_NONE) {
@@ -106,6 +107,16 @@ $isRouteActive = function (?string $route) use ($normalizeModelSlug, $currentMod
 
 $isAuthenticated = !empty($_SESSION['user']);
 $userName = $isAuthenticated ? ($_SESSION['user']['username'] ?? 'User') : '';
+$userRoleName = '';
+if ($isAuthenticated && !empty($_SESSION['user']['role_id'])) {
+    try {
+        $roleStmt = $db->prepare('SELECT name FROM roles WHERE id = ? LIMIT 1');
+        $roleStmt->execute([(int) $_SESSION['user']['role_id']]);
+        $userRoleName = (string) ($roleStmt->fetchColumn() ?: '');
+    } catch (Throwable $e) {
+        $userRoleName = '';
+    }
+}
 $isModalLayout = (($_GET['layout'] ?? '') === 'modal');
 
 if ($isModalLayout) {
@@ -302,12 +313,14 @@ if ($isModalLayout) {
                                     <img class="rounded-circle header-profile-user" src="<?= htmlspecialchars($templateAssets, ENT_QUOTES) ?>images/users/avatar-1.jpg" alt="Avatar">
                                     <span class="text-start ms-xl-2">
                                         <span class="d-none d-xl-inline-block ms-1 fw-medium user-name-text"><?= htmlspecialchars($userName, ENT_QUOTES) ?></span>
-                                        <span class="d-none d-xl-block ms-1 fs-sm user-name-sub-text">Administrator</span>
+                                        <span class="d-none d-xl-block ms-1 fs-sm user-name-sub-text"><?= htmlspecialchars($userRoleName !== '' ? $userRoleName : 'User', ENT_QUOTES) ?></span>
                                     </span>
                                 </span>
                             </button>
                             <div class="dropdown-menu dropdown-menu-end">
                                 <h6 class="dropdown-header">Welcome <?= htmlspecialchars($userName, ENT_QUOTES) ?>!</h6>
+                                <a class="dropdown-item" href="javascript:void(0);" data-bs-toggle="modal" data-bs-target="#changePasswordModal"><i class="mdi mdi-key-outline text-muted fs-lg align-middle me-1"></i> <span class="align-middle">Change Password</span></a>
+                                <div class="dropdown-divider"></div>
                                 <a class="dropdown-item" href="<?= htmlspecialchars($baseUrl, ENT_QUOTES) ?>?action=logout"><i class="mdi mdi-logout text-muted fs-lg align-middle me-1"></i> <span class="align-middle">Logout</span></a>
                             </div>
                         </div>
@@ -440,6 +453,90 @@ if ($isModalLayout) {
             </div>
         </div>
     </div>
+
+    <div class="modal fade" id="changePasswordModal" tabindex="-1" aria-hidden="true" aria-labelledby="changePasswordTitle">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <form id="changePasswordForm">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="changePasswordTitle">Change Password</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert d-none" data-change-password-alert></div>
+                        <div class="mb-3">
+                            <label class="form-label">Current Password</label>
+                            <input type="password" class="form-control" name="current_password" required autocomplete="current-password">
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">New Password</label>
+                            <input type="password" class="form-control" name="new_password" required minlength="8" pattern="<?= htmlspecialchars(PasswordPolicy::PATTERN, ENT_QUOTES) ?>" title="<?= htmlspecialchars(PasswordPolicy::DESCRIPTION, ENT_QUOTES) ?>" autocomplete="new-password">
+                            <div class="form-text"><?= htmlspecialchars(PasswordPolicy::DESCRIPTION, ENT_QUOTES) ?></div>
+                        </div>
+                        <div class="mb-0">
+                            <label class="form-label">Confirm New Password</label>
+                            <input type="password" class="form-control" name="confirm_password" required minlength="8" autocomplete="new-password">
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-link text-muted" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-primary" data-change-password-submit>Update Password</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function () {
+        var modalEl = document.getElementById('changePasswordModal');
+        var form = document.getElementById('changePasswordForm');
+        if (!modalEl || !form) { return; }
+        var alertEl = modalEl.querySelector('[data-change-password-alert]');
+        var submitBtn = modalEl.querySelector('[data-change-password-submit]');
+
+        modalEl.addEventListener('show.bs.modal', function () {
+            form.reset();
+            alertEl.classList.add('d-none');
+        });
+
+        form.addEventListener('submit', function (evt) {
+            evt.preventDefault();
+            alertEl.classList.add('d-none');
+            submitBtn.disabled = true;
+            var originalText = submitBtn.textContent;
+            submitBtn.textContent = 'Updating...';
+
+            fetch('?action=change_password', {
+                method: 'POST',
+                headers: { 'Accept': 'application/json' },
+                body: new FormData(form)
+            })
+                .then(function (resp) { return resp.json().then(function (data) { return { ok: resp.ok, data: data }; }); })
+                .then(function (result) {
+                    alertEl.classList.remove('d-none', 'alert-success', 'alert-danger');
+                    alertEl.classList.add(result.data.success ? 'alert-success' : 'alert-danger');
+                    alertEl.textContent = result.data.message || (result.data.success ? 'Password updated.' : 'Unable to update password.');
+                    if (result.data.success) {
+                        form.reset();
+                        setTimeout(function () {
+                            var instance = bootstrap.Modal.getInstance(modalEl);
+                            if (instance) { instance.hide(); }
+                        }, 1200);
+                    }
+                })
+                .catch(function () {
+                    alertEl.classList.remove('d-none', 'alert-success');
+                    alertEl.classList.add('alert-danger');
+                    alertEl.textContent = 'Unable to update password. Please try again.';
+                })
+                .finally(function () {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = originalText;
+                });
+        });
+    })();
+    </script>
 <?php endif; ?>
 
     <script src="<?= htmlspecialchars($templateAssets, ENT_QUOTES) ?>libs/bootstrap/js/bootstrap.bundle.min.js"></script>

@@ -1,10 +1,10 @@
 {
   "module": "debit_notes",
   "table": "debit_notes",
-  "caption": "Inter-Company Debit Notes",
+  "caption": "Reimbursement",
   "list": "dynamic",
   "fields": {
-    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Debit Note ID", "form": false, "list": false },
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Reimbursement ID", "form": false, "list": false },
     "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Issuing Firm" },
     "company_id": {
       "type": "int",
@@ -20,14 +20,7 @@
       "caption": "Source Bill",
       "nullable": true
     },
-    "source_purchase_id": {
-      "type": "int",
-      "relation": "belongsTo",
-      "model": "purchases",
-      "caption": "Source Purchase",
-      "nullable": true
-    },
-    "reference_no": { "type": "varchar", "length": 100, "caption": "Debit Note #" },
+    "reference_no": { "type": "varchar", "length": 100, "caption": "Reimbursement #" },
     "issue_date": { "type": "date", "caption": "Issue Date", "default_today": true },
     "due_date": {
       "type": "date",
@@ -84,6 +77,28 @@
     "base_amount",
     "net_receivable"
   ],
+  "has_many": {
+    "reimbursement_lines": {
+      "model": "debit_note_reimbursement_lines",
+      "layout": "table",
+      "foreign_key": "debit_notes_id",
+      "caption": "Reimbursement Lines",
+      "row_caption": "Reimbursement Line",
+      "add_label": "Add Reimbursement Line",
+      "empty_label": "No reimbursement line added yet.",
+      "after_field": "net_receivable",
+      "fields": [
+        "company_id",
+        "bills_multi_company_distribution_id",
+        "purchase_head",
+        "amount",
+        "tax_total",
+        "net_amount",
+        "tax_notes",
+        "line_note"
+      ]
+    }
+  },
   "tax_integration": {
     "enabled": true,
     "mode": "multiple",
@@ -106,7 +121,6 @@
   },
   "intercompany_linking": {
     "source_bill_field": "source_bill_id",
-    "source_purchase_field": "source_purchase_id",
     "counterparty_field": "company_id"
   }
 }

@@ -158,11 +158,19 @@ class AccessRightsController extends Controller {
             $html .= "    var data = new FormData(form);\n";
             $html .= "    fetch('?model=accessrights&action=updateAccess', {method: 'POST', body: data})\n";
             $html .= "      .then(r => r.text()).then(msg => {\n";
+            $html .= "        var ok = msg.trim() === 'OK';\n";
             $html .= "        let feedback = document.createElement('span');\n";
-            $html .= "        feedback.className = 'text-success ms-2';\n";
-            $html .= "        feedback.textContent = 'Saved';\n";
+            $html .= "        feedback.className = (ok ? 'text-success' : 'text-danger') + ' ms-2';\n";
+            $html .= "        feedback.textContent = ok ? 'Saved' : 'Save failed';\n";
             $html .= "        form.appendChild(feedback);\n";
-            $html .= "        setTimeout(() => feedback.remove(), 1200);\n";
+            $html .= "        setTimeout(() => feedback.remove(), ok ? 1200 : 4000);\n";
+            $html .= "      })\n";
+            $html .= "      .catch(function(){\n";
+            $html .= "        let feedback = document.createElement('span');\n";
+            $html .= "        feedback.className = 'text-danger ms-2';\n";
+            $html .= "        feedback.textContent = 'Save failed';\n";
+            $html .= "        form.appendChild(feedback);\n";
+            $html .= "        setTimeout(() => feedback.remove(), 4000);\n";
             $html .= "      });\n";
             $html .= "  });\n";
             $html .= "});\n";
@@ -282,21 +290,30 @@ class AccessRightsController extends Controller {
         $entityId = $_POST[$entityKey] ?? '';
         $module = $_POST['module'] ?? '';
         $access = $_POST['access'] ?? '';
-        if (!$entityId || !$module) return;
-        // Check if exists
-        $stmt = $this->db->prepare('SELECT id FROM accessrights WHERE ' . $entityKey . ' = ? AND module = ?');
-        $stmt->execute([$entityId, $module]);
-        $id = $stmt->fetchColumn();
-        if ($id) {
-            // Update
-            $stmt = $this->db->prepare('UPDATE accessrights SET access = ?, modified = NOW() WHERE id = ?');
-            $stmt->execute([$access, $id]);
-        } else {
-            // Insert
-            $stmt = $this->db->prepare('INSERT INTO accessrights ( module, ' . $entityKey . ', access, created, modified) VALUES (?, ?, ?, NOW(), NOW())');
-            $stmt->execute([$module, $entityId, $access]);
+        if (!$entityId || !$module) {
+            http_response_code(400);
+            echo 'ERROR: mode/entity/module required';
+            exit;
         }
-        echo 'OK';
+        try {
+            // Check if exists
+            $stmt = $this->db->prepare('SELECT id FROM accessrights WHERE ' . $entityKey . ' = ? AND module = ?');
+            $stmt->execute([$entityId, $module]);
+            $id = $stmt->fetchColumn();
+            if ($id) {
+                // Update
+                $stmt = $this->db->prepare('UPDATE accessrights SET access = ?, updated = NOW() WHERE id = ?');
+                $stmt->execute([$access, $id]);
+            } else {
+                // Insert
+                $stmt = $this->db->prepare('INSERT INTO accessrights ( module, ' . $entityKey . ', access, created, updated) VALUES (?, ?, ?, NOW(), NOW())');
+                $stmt->execute([$module, $entityId, $access]);
+            }
+            echo 'OK';
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo 'ERROR: ' . $e->getMessage();
+        }
         exit;
     }
 }

@@ -17,6 +17,8 @@ $runningBalance = $ledgerData['openingBalance'] ?? 0.0;
 $periodDebit = $ledgerData['periodDebit'] ?? 0.0;
 $periodCredit = $ledgerData['periodCredit'] ?? 0.0;
 $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
+$status = trim((string)($status ?? ''));
+$message = trim((string)($message ?? ''));
 ?>
 <div class="row g-4">
     <div class="col-lg-5">
@@ -92,6 +94,12 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
         </div>
     </div>
     <div class="col-lg-7">
+        <?php if ($status === 'success'): ?>
+            <div class="alert alert-success"><?= htmlspecialchars($message !== '' ? $message : 'Opening balance updated.') ?></div>
+        <?php elseif ($status === 'error'): ?>
+            <div class="alert alert-danger"><?= htmlspecialchars($message !== '' ? $message : 'Unable to update opening balance.') ?></div>
+        <?php endif; ?>
+
         <?php if (!empty($ledgerError)): ?>
             <div class="alert alert-warning"><?= htmlspecialchars($ledgerError) ?></div>
         <?php endif; ?>
@@ -135,6 +143,24 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
                             <div class="ledger-stat">
                                 <small class="text-muted text-uppercase">Opening</small>
                                 <p class="fs-5 mb-0"><?= $formatBalance($ledgerData['openingBalance']) ?></p>
+                                <form method="post" action="?model=ledgers&amp;action=store" class="mt-2">
+                                    <input type="hidden" name="account_id" value="<?= (int)$selectedAccountId ?>">
+                                    <input type="hidden" name="from_date" value="<?= htmlspecialchars($fromDate) ?>">
+                                    <input type="hidden" name="to_date" value="<?= htmlspecialchars($toDate) ?>">
+                                    <?php if ($search !== ''): ?>
+                                        <input type="hidden" name="search" value="<?= htmlspecialchars($search) ?>">
+                                    <?php endif; ?>
+                                    <div class="input-group input-group-sm">
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            class="form-control"
+                                            name="opening_balance"
+                                            value="<?= htmlspecialchars(number_format((float)($ledgerData['account']['opening_balance'] ?? 0), 2, '.', '')) ?>"
+                                            aria-label="Opening Balance">
+                                        <button type="submit" class="btn btn-outline-primary">Update</button>
+                                    </div>
+                                </form>
                             </div>
                         </div>
                         <div class="col-sm-6 col-lg-3">
@@ -191,6 +217,7 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
                                                 'referenceLink' => $entry['reference_link'],
                                                 'journalId' => $entry['journal_id'] ?? null,
                                                 'lineNo' => $entry['line_no'] ?? null,
+                                                'counterpartLines' => $entry['counterpart_lines'] ?? [],
                                             ];
                                             $entryJson = htmlspecialchars(json_encode($entryPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ENT_QUOTES);
                                         ?>
@@ -283,6 +310,21 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
                     <p class="mb-1 fw-semibold" data-ledger-particulars>—</p>
                     <p class="text-muted mb-0" data-ledger-narration>—</p>
                 </div>
+                <div>
+                    <small class="text-muted text-uppercase">Other Accounts In This Voucher</small>
+                    <div class="table-responsive mt-1">
+                        <table class="table table-sm mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Account</th>
+                                    <th class="text-end">Debit</th>
+                                    <th class="text-end">Credit</th>
+                                </tr>
+                            </thead>
+                            <tbody data-ledger-lines-body></tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
             <div class="modal-footer justify-content-between">
                 <div class="text-muted small" data-ledger-link-placeholder>No linked record available.</div>
@@ -318,10 +360,44 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
         narration: modalEl.querySelector('[data-ledger-narration]'),
         debit: modalEl.querySelector('[data-ledger-debit]'),
         credit: modalEl.querySelector('[data-ledger-credit]'),
+        linesBody: modalEl.querySelector('[data-ledger-lines-body]'),
         linkWrapper: modalEl.querySelector('[data-ledger-link-wrapper]'),
         link: modalEl.querySelector('[data-ledger-link]'),
         linkPlaceholder: modalEl.querySelector('[data-ledger-link-placeholder]')
     };
+
+    function formatMoney(value) {
+        var num = Number(value);
+        return (isFinite(num) ? num : 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function renderCounterpartLines(lines) {
+        if (!fields.linesBody) {
+            return;
+        }
+        fields.linesBody.innerHTML = '';
+        if (!Array.isArray(lines) || lines.length === 0) {
+            var emptyRow = document.createElement('tr');
+            emptyRow.innerHTML = '<td colspan="3" class="text-muted small">No other accounts on this voucher.</td>';
+            fields.linesBody.appendChild(emptyRow);
+            return;
+        }
+        lines.forEach(function (line) {
+            var row = document.createElement('tr');
+            var nameCell = document.createElement('td');
+            nameCell.textContent = line.account_name || 'Adjustment';
+            var debitCell = document.createElement('td');
+            debitCell.className = 'text-end text-success';
+            debitCell.textContent = (Number(line.debit_amount) > 0) ? formatMoney(line.debit_amount) : '';
+            var creditCell = document.createElement('td');
+            creditCell.className = 'text-end text-danger';
+            creditCell.textContent = (Number(line.credit_amount) > 0) ? formatMoney(line.credit_amount) : '';
+            row.appendChild(nameCell);
+            row.appendChild(debitCell);
+            row.appendChild(creditCell);
+            fields.linesBody.appendChild(row);
+        });
+    }
 
     document.addEventListener('click', function (event) {
         var trigger = event.target.closest('[data-ledger-entry]');
@@ -344,8 +420,9 @@ $closingBalance = $ledgerData['closingBalance'] ?? $runningBalance;
         fields.date.textContent = data.voucherDate ? new Date(data.voucherDate).toLocaleDateString() : '—';
         fields.particulars.textContent = data.particulars || '—';
         fields.narration.textContent = data.narration || '—';
-        fields.debit.textContent = (data.debit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        fields.credit.textContent = (data.credit ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        fields.debit.textContent = formatMoney(data.debit ?? 0);
+        fields.credit.textContent = formatMoney(data.credit ?? 0);
+        renderCounterpartLines(data.counterpartLines);
 
         if (data.referenceLink) {
             fields.link.href = data.referenceLink;

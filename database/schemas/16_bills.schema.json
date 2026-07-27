@@ -81,7 +81,7 @@
       "type": "int",
       "relation": "belongsTo",
       "model": "debit_notes",
-      "caption": "Reimbursement Debit Note",
+      "caption": "Reimbursement",
       "nullable": true,
       "form": false,
       "list": false

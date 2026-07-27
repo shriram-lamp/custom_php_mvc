@@ -62,7 +62,7 @@ return [
                 'menu_level' => 1,
                 'menu_under' => 'operations'
             ],
-            [
+           /* [
                 'module' => 'bills',
                 'label' => 'Expense Bills',
                 'caption' => 'Expense Bills',
@@ -71,11 +71,22 @@ return [
                 'menu_group' => 'operations',
                 'menu_level' => 1,
                 'menu_under' => 'operations'
+            ],*/
+            [
+                'module' => 'bills_multi_company',
+                'label' => 'Expense Bills',
+                'caption' => 'Expense Bills',
+                'route' => '?model=bills_multi_company',
+                'menu_icon' => 'ph-files',
+                'menu_group' => 'operations',
+                'menu_level' => 1,
+                'menu_under' => 'operations',
+                'always_show' => true
             ],
             [
                 'module' => 'commission',
-                'label' => 'Commission Receivables',
-                'caption' => 'Commission Receivables',
+                'label' => 'Bills Receivables',
+                'caption' => 'Bills Receivables',
                 'route' => '?model=commission',
                 'menu_icon' => 'ph-wallet-light',
                 'menu_group' => 'operations',
@@ -95,11 +106,33 @@ return [
                 'always_show' => true
             ],
             [
+                'module' => 'receipts',
+                'label' => 'Receipts',
+                'caption' => 'Receipts',
+                'route' => '?model=receipts',
+                'menu_icon' => 'ph-receipt',
+                'menu_group' => 'operations',
+                'menu_level' => 1,
+                'menu_under' => 'operations',
+                'always_show' => true
+            ],
+            [
                 'module' => 'debit_notes',
-                'label' => 'Debit Notes',
-                'caption' => 'Debit Notes',
+                'label' => 'Reimbursement',
+                'caption' => 'Reimbursement',
                 'route' => '?model=debit_notes',
                 'menu_icon' => 'ph-arrow-u-down-left',
+                'menu_group' => 'operations',
+                'menu_level' => 1,
+                'menu_under' => 'operations',
+                'always_show' => true
+            ],
+            [
+                'module' => 'credit_notes',
+                'label' => 'Credit Notes',
+                'caption' => 'Credit Notes',
+                'route' => '?model=credit_notes',
+                'menu_icon' => 'ph-arrow-u-up-right',
                 'menu_group' => 'operations',
                 'menu_level' => 1,
                 'menu_under' => 'operations',
@@ -173,6 +206,17 @@ return [
                 'always_show' => true
             ],
             [
+                'module' => 'account_groups',
+                'label' => 'Account Groups',
+                'caption' => 'Account Groups',
+                'route' => '?model=account_groups',
+                'menu_icon' => 'ph-tree-structure',
+                'menu_group' => 'accounts',
+                'menu_level' => 1,
+                'menu_under' => 'accounts',
+                'always_show' => true
+            ],
+            [
                 'module' => 'trial_balance',
                 'label' => 'Trial Balance',
                 'caption' => 'Trial Balance',
@@ -200,6 +244,17 @@ return [
                 'caption' => 'Balance Sheet',
                 'route' => '?model=balance-sheet',
                 'menu_icon' => 'ph-scales',
+                'menu_group' => 'accounts',
+                'menu_level' => 1,
+                'menu_under' => 'accounts',
+                'always_show' => true
+            ],
+            [
+                'module' => 'entries',
+                'label' => 'Entries',
+                'caption' => 'Entries',
+                'route' => '?model=entries',
+                'menu_icon' => 'ph-list-checks',
                 'menu_group' => 'accounts',
                 'menu_level' => 1,
                 'menu_under' => 'accounts',
@@ -274,6 +329,26 @@ return [
                 'caption' => 'Office Expenses',
                 'route' => '?model=expenses_item_master',
                 'menu_icon' => 'ph-list-bullets',
+                'menu_group' => 'master-data',
+                'menu_level' => 1,
+                'menu_under' => 'master-data'
+            ],
+            [
+                'module' => 'receivable_heads',
+                'label' => 'Receivable Heads',
+                'caption' => 'Receivable Heads',
+                'route' => '?model=receivable_heads',
+                'menu_icon' => 'ph-wallet',
+                'menu_group' => 'master-data',
+                'menu_level' => 1,
+                'menu_under' => 'master-data'
+            ],
+            [
+                'module' => 'hsn_sac',
+                'label' => 'HSN/SAC',
+                'caption' => 'HSN/SAC',
+                'route' => '?model=hsn_sac',
+                'menu_icon' => 'ph-barcode',
                 'menu_group' => 'master-data',
                 'menu_level' => 1,
                 'menu_under' => 'master-data'
@@ -359,6 +434,62 @@ return [
                 'menu_group' => 'administration',
                 'menu_level' => 1,
                 'menu_under' => 'administration'
+            ]
+        ]
+    ],
+    [
+        'key' => 'reports',
+        'label' => 'Reports',
+        'module' => null,
+        'route' => null,
+        'menu_icon' => 'ph-chart-bar',
+        'menu_group' => 'core',
+        'menu_level' => 0,
+        'menu_under' => null,
+        'children' => [
+            [
+                'module' => 'commission',
+                'label' => 'Sales',
+                'caption' => 'Sales',
+                'route' => '?model=commission&action=salesReport',
+                'menu_icon' => 'ph-chart-line-up',
+                'menu_group' => 'reports',
+                'menu_level' => 1,
+                'menu_under' => 'reports',
+                'always_show' => true
+            ],
+            [
+                'module' => 'ledgers',
+                'label' => 'Company Ledgers',
+                'caption' => 'Company Ledgers',
+                'route' => '?model=ledgers&action=companyLedgers',
+                'menu_icon' => 'ph-buildings',
+                'menu_group' => 'reports',
+                'menu_level' => 1,
+                'menu_under' => 'reports',
+                'always_show' => true
+            ],
+            [
+                'module' => 'ledgers',
+                'label' => 'Vendor Ledgers',
+                'caption' => 'Vendor Ledgers',
+                'route' => '?model=ledgers&action=vendorLedgers',
+                'menu_icon' => 'ph-truck',
+                'menu_group' => 'reports',
+                'menu_level' => 1,
+                'menu_under' => 'reports',
+                'always_show' => true
+            ],
+            [
+                'module' => 'tax_report',
+                'label' => 'Tax Register',
+                'caption' => 'Tax Register',
+                'route' => '?model=tax_report',
+                'menu_icon' => 'ph-calculator',
+                'menu_group' => 'reports',
+                'menu_level' => 1,
+                'menu_under' => 'reports',
+                'always_show' => true
             ]
         ]
     ],

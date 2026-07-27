@@ -1,0 +1,256 @@
+{
+  "module": "receipts",
+  "table": "receipts",
+  "caption": "Receipts",
+  "list": "dynamic",
+  "fields": {
+    "id": {
+      "type": "int",
+      "auto_increment": true,
+      "primary": true,
+      "caption": "Receipt ID",
+      "form": false,
+      "list": false
+    },
+    "org_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "organisations",
+      "caption": "Firm"
+    },
+    "company_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "option_text": "company_name,company_gst",
+      "model": "companies",
+      "caption": "Company"
+    },
+    "receipt_source": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "bills_receivable", "label": "Bills Receivable" },
+        { "value": "reimbursement",    "label": "Reimbursement" }
+      ],
+      "default": "bills_receivable",
+      "caption": "Receipt For"
+    },
+    "commission_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "commission",
+      "caption": "Commission Bill",
+      "option_text": "bill_no",
+      "nullable": true
+    },
+    "debit_note_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "debit_notes",
+      "caption": "Reimbursement Bill",
+      "option_text": "reference_no",
+      "nullable": true
+    },
+    "amount": {
+      "type": "decimal",
+      "precision": 14,
+      "scale": 2,
+      "default": 0,
+      "caption": "Base Amount",
+      "help": "Auto-filled from the selected bill's base amount. Used as the TDS calculation base."
+    },
+    "bill_amount": {
+      "type": "decimal",
+      "precision": 14,
+      "scale": 2,
+      "default": 0,
+      "nullable": true,
+      "caption": "Bill Amount",
+      "help": "Net receivable from the selected bill (base + GST). Read-only."
+    },
+    "tds_deducted": {
+      "type": "decimal",
+      "precision": 14,
+      "scale": 2,
+      "default": 0,
+      "nullable": true,
+      "caption": "TDS Deducted",
+      "help": "Auto-calculated from the TDS rate selected below."
+    },
+    "net_amount": {
+      "type": "decimal",
+      "precision": 14,
+      "scale": 2,
+      "default": 0,
+      "nullable": true,
+      "caption": "Net Amount Received",
+      "help": "Bill Amount minus TDS Deducted — the actual cash/bank amount. Auto-calculated."
+    },
+    "payment_date": {
+      "type": "date",
+      "caption": "Receipt Date",
+      "default_today": true
+    },
+    "payment_mode": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "payment_mode_master",
+      "caption": "Payment Mode"
+    },
+    "payment_ref_no": {
+      "type": "varchar",
+      "length": 150,
+      "caption": "Reference No.",
+      "nullable": true
+    },
+    "remark": {
+      "type": "text",
+      "nullable": true,
+      "caption": "Remark"
+    },
+    "payment_direction": {
+      "type": "varchar",
+      "length": 15,
+      "input": "select",
+      "options": [
+        { "value": "incoming", "label": "Incoming (Received)" }
+      ],
+      "default": "incoming",
+      "caption": "Direction",
+      "form": false,
+      "list": false
+    },
+    "payment_type": {
+      "type": "varchar",
+      "length": 30,
+      "input": "select",
+      "options": [
+        { "value": "commission_receipt", "label": "Commission Receipt" }
+      ],
+      "default": "commission_receipt",
+      "caption": "Receipt Type",
+      "form": false,
+      "list": false
+    },
+    "settlement_for": {
+      "type": "varchar",
+      "length": 30,
+      "input": "select",
+      "options": [
+        { "value": "commission_receivable", "label": "Commission Receivable" }
+      ],
+      "default": "commission_receivable",
+      "caption": "Settlement For",
+      "form": false,
+      "list": false
+    },
+    "counterparty_type": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "company", "label": "Company" }
+      ],
+      "default": "company",
+      "caption": "Counterparty Type",
+      "form": false,
+      "list": false
+    },
+    "settlement_status": {
+      "type": "varchar",
+      "length": 20,
+      "input": "select",
+      "options": [
+        { "value": "open", "label": "Open" },
+        { "value": "matched", "label": "Matched" },
+        { "value": "closed", "label": "Closed" }
+      ],
+      "default": "open",
+      "caption": "Settlement Status"
+    },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Confirmed" },
+        { "value": 0, "label": "Pending" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "form": false,
+      "list": false
+    },
+    "created": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "caption": "Created",
+      "form": false,
+      "list": false
+    },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated",
+      "form": false,
+      "list": false
+    },
+    "createdby": {
+      "type": "int",
+      "nullable": true,
+      "caption": "Created By",
+      "form": false,
+      "list": false
+    },
+    "updatedby": {
+      "type": "int",
+      "nullable": true,
+      "caption": "Updated By",
+      "form": false,
+      "list": false
+    }
+  },
+  "required": [
+    "org_id",
+    "company_id",
+    "amount",
+    "payment_date",
+    "payment_mode"
+  ],
+  "tax_integration": {
+    "enabled": true,
+    "mode": "multiple",
+    "taxable_field": "amount",
+    "total_field": "net_amount",
+    "tax_total_field": "tds_deducted",
+    "after_field": "bill_amount",
+    "scale": 2,
+    "percent_scale": 4,
+    "default_rates": [],
+    "allowed_tax_types": ["deduction"]
+  },
+  "accounts_integration_voucher": {
+    "voucher_type": "receipt",
+    "date_field": "payment_date",
+    "amount_field": "amount",
+    "party_model": "companies",
+    "party_field": "company_id",
+    "description_fields": [
+      "payment_ref_no",
+      "remark"
+    ],
+    "party_balance": "credit",
+    "payment_settlement": {
+      "mode_field": "payment_mode",
+      "mode_model": "payment_mode_master",
+      "mode_bank_field": "org_bank_detail_id",
+      "bank_model": "org_bank_details",
+      "cash_field": "net_amount"
+    }
+  }
+}

@@ -24,8 +24,11 @@ class TaxEngine
             'tax_total_field' => null,
             'after_field' => null,
             'scale' => 2,
+            'summary_scale' => null,
             'percent_scale' => 4,
             'default_rates' => [],
+            'summary_rows' => self::defaultSummaryRows(),
+            'allowed_tax_types' => null,
         ];
         $config = array_merge($defaults, $config);
         if (empty($config['taxable_field'])) {
@@ -36,7 +39,22 @@ class TaxEngine
         }
         $config['mode'] = in_array($config['mode'], ['single', 'multiple'], true) ? $config['mode'] : 'multiple';
         $config['scale'] = max(0, (int) $config['scale']);
+        $summaryScale = $config['summary_scale'] ?? null;
+        if ($summaryScale === null || $summaryScale === '') {
+            $config['summary_scale'] = $config['scale'];
+        } else {
+            $config['summary_scale'] = max(0, (int) $summaryScale);
+        }
         $config['percent_scale'] = max(0, (int) $config['percent_scale']);
+        $config['summary_rows'] = self::normalizeSummaryRows($config['summary_rows'] ?? []);
+        if (is_array($config['allowed_tax_types']) && !empty($config['allowed_tax_types'])) {
+            $config['allowed_tax_types'] = array_values(array_unique(array_map(
+                [self::class, 'normalizeTaxType'],
+                $config['allowed_tax_types']
+            )));
+        } else {
+            $config['allowed_tax_types'] = null;
+        }
         return $config;
     }
 
@@ -48,6 +66,16 @@ class TaxEngine
         }
         $masters = self::loadTaxMasters();
         $rates = self::loadTaxRates();
+        if (is_array($config['allowed_tax_types'] ?? null)) {
+            $allowedTypes = $config['allowed_tax_types'];
+            $rates = array_values(array_filter($rates, function ($rate) use ($allowedTypes) {
+                return in_array(self::normalizeTaxType($rate['tax_type'] ?? null), $allowedTypes, true);
+            }));
+            $allowedMasterIds = array_unique(array_map(function ($rate) {
+                return (int) ($rate['tax_master_id'] ?? 0);
+            }, $rates));
+            $masters = array_intersect_key($masters, array_flip($allowedMasterIds));
+        }
         $rateIndex = self::indexRatesById($rates);
         if (empty($masters) || empty($rates)) {
             return '<div class="col-12"><div class="alert alert-warning">Configure tax masters and rates to enable tax calculation.</div></div>';
@@ -58,9 +86,15 @@ class TaxEngine
         $taxableFieldId = $options['taxableFieldId'] ?? '';
         $totalFieldId = $options['totalFieldId'] ?? '';
         $taxFieldId = $options['taxFieldId'] ?? '';
+        $taxSourceFieldId = $options['taxSourceFieldId'] ?? '';
+        $taxSourceFieldName = $options['taxSourceFieldName'] ?? '';
+        $taxPartyFieldId = $options['taxPartyFieldId'] ?? ($options['taxVendorFieldId'] ?? '');
+        $taxPartyFieldName = $options['taxPartyFieldName'] ?? '';
+        $taxDefaultsUrl = $options['taxDefaultsUrl'] ?? '';
         $clientConfig = [
             'mode' => $config['mode'],
             'scale' => $config['scale'],
+            'summaryScale' => $config['summary_scale'],
             'percentScale' => $config['percent_scale'],
             'maxRows' => $modeSingle ? 1 : null,
         ];
@@ -78,6 +112,12 @@ class TaxEngine
             'data-taxable-field' => htmlspecialchars($taxableFieldId, ENT_QUOTES),
             'data-tax-total-field' => htmlspecialchars($totalFieldId, ENT_QUOTES),
             'data-tax-tax-field' => htmlspecialchars($taxFieldId, ENT_QUOTES),
+            'data-tax-source-field' => htmlspecialchars($taxSourceFieldId, ENT_QUOTES),
+            'data-tax-source-name' => htmlspecialchars($taxSourceFieldName, ENT_QUOTES),
+            'data-tax-party-field' => htmlspecialchars($taxPartyFieldId, ENT_QUOTES),
+            'data-tax-party-name' => htmlspecialchars($taxPartyFieldName, ENT_QUOTES),
+            'data-tax-vendor-field' => htmlspecialchars($taxPartyFieldId, ENT_QUOTES),
+            'data-tax-defaults-url' => htmlspecialchars($taxDefaultsUrl, ENT_QUOTES),
             'data-next-index' => count($rows),
         ];
         $attrString = '';
@@ -117,13 +157,78 @@ class TaxEngine
         $html .= '<template data-tax-row-template>';
         $html .= self::renderRowHtml('__INDEX__', [], $masters, $rates, $rateIndex, $config, $modeSingle);
         $html .= '</template>';
-        $html .= '<div class="row g-3 mt-3">';
-        $html .= '<div class="col-md-4"><div class="p-3 bg-light rounded-3">Taxable Amount<br><strong data-tax-summary="base">0.00</strong></div></div>';
-        $html .= '<div class="col-md-4"><div class="p-3 bg-light rounded-3">Total Tax<br><strong data-tax-summary="tax">0.00</strong></div></div>';
-        $html .= '<div class="col-md-4"><div class="p-3 bg-light rounded-3">Grand Total<br><strong data-tax-summary="grand">0.00</strong></div></div>';
-        $html .= '</div>';
+        $html .= self::renderSummaryRows($config);
         $html .= '</div></div></div>';
         $html .= self::buildClientScript($blockId, $modeSingle);
+        return $html;
+    }
+
+    protected static function defaultSummaryRows(): array
+    {
+        return [
+            ['key' => 'base', 'label' => 'Taxable Amount'],
+            ['key' => 'tax', 'label' => 'Total Tax'],
+            ['key' => 'grand', 'label' => 'Grand Total'],
+        ];
+    }
+
+    protected static function normalizeSummaryRows($rows): array
+    {
+        if (!is_array($rows)) {
+            return self::defaultSummaryRows();
+        }
+        $allowed = [
+            'base' => 'Taxable Amount',
+            'excluded' => 'Total Tax (Excluded)',
+            'included' => 'Total Tax (Included)',
+            'amount' => 'Amount (Grand Total)',
+            'deduction' => 'Total Tax (Deductions)',
+            'net' => 'Net Payable',
+            'tax' => 'Total Tax',
+            'grand' => 'Grand Total',
+        ];
+        $normalized = [];
+        foreach ($rows as $entry) {
+            if (is_string($entry)) {
+                $key = strtolower(trim($entry));
+                $label = $allowed[$key] ?? null;
+            } elseif (is_array($entry)) {
+                $key = strtolower(trim((string) ($entry['key'] ?? '')));
+                $label = trim((string) ($entry['label'] ?? ''));
+                if ($label === '' && isset($allowed[$key])) {
+                    $label = $allowed[$key];
+                }
+            } else {
+                continue;
+            }
+            if (!isset($allowed[$key])) {
+                continue;
+            }
+            $normalized[$key] = [
+                'key' => $key,
+                'label' => $label !== '' ? $label : $allowed[$key],
+            ];
+        }
+        if (empty($normalized)) {
+            return self::defaultSummaryRows();
+        }
+        return array_values($normalized);
+    }
+
+    protected static function renderSummaryRows(array $config): string
+    {
+        $rows = self::normalizeSummaryRows($config['summary_rows'] ?? []);
+        $summaryScale = max(0, (int) ($config['summary_scale'] ?? $config['scale'] ?? 2));
+        $defaultValue = self::formatNumber(0, $summaryScale);
+        $html = '<div class="row flex-nowrap g-3 mt-3" style="overflow-x:auto;">';
+        foreach ($rows as $row) {
+            $html .= '<div class="col" style="min-width:180px;"><div class="p-3 bg-light rounded-3 h-100">'
+                . htmlspecialchars((string) $row['label'], ENT_QUOTES)
+                . '<br><strong data-tax-summary="'
+                . htmlspecialchars((string) $row['key'], ENT_QUOTES)
+                . '">' . htmlspecialchars($defaultValue, ENT_QUOTES) . '</strong></div></div>';
+        }
+        $html .= '</div>';
         return $html;
     }
 
@@ -236,20 +341,31 @@ class TaxEngine
         const tbody=block.querySelector('[data-tax-rows]');
         const template=block.querySelector('template[data-tax-row-template]');
         const addBtn=block.querySelector('[data-tax-add]');
-        const summary={
-            base:block.querySelector('[data-tax-summary="base"]'),
-            tax:block.querySelector('[data-tax-summary="tax"]'),
-            grand:block.querySelector('[data-tax-summary="grand"]')
-        };
+        const summary={};
+        block.querySelectorAll('[data-tax-summary]').forEach(function(node){
+            const key=node.getAttribute('data-tax-summary')||'';
+            if(key){summary[key]=node;}
+        });
         const taxableFieldId=block.getAttribute('data-taxable-field');
         const totalFieldId=block.getAttribute('data-tax-total-field');
         const taxFieldId=block.getAttribute('data-tax-tax-field');
+        const sourceFieldId=block.getAttribute('data-tax-source-field');
+        const sourceFieldName=block.getAttribute('data-tax-source-name')||'';
+        const partyFieldId=block.getAttribute('data-tax-party-field')||block.getAttribute('data-tax-vendor-field')||'';
+        const partyFieldName=block.getAttribute('data-tax-party-name')||'';
+        const defaultsUrl=block.getAttribute('data-tax-defaults-url')||'';
         const baseInput=taxableFieldId?document.getElementById(taxableFieldId):null;
         const totalInput=totalFieldId?document.getElementById(totalFieldId):null;
         const taxInput=taxFieldId?document.getElementById(taxFieldId):null;
+        const sourceInput=sourceFieldId?document.getElementById(sourceFieldId):null;
+        const partyInput=partyFieldId?document.getElementById(partyFieldId):null;
+        const distributionRoot=document.querySelector('[data-repeater-root][data-field-name="company_distribution"]');
         if(totalInput){totalInput.readOnly=true;}
         if(taxInput){taxInput.readOnly=true;}
+        const summaryScaleRaw=Number(config.summaryScale);
+        const summaryScale=Number.isFinite(summaryScaleRaw)?Math.max(0,Math.trunc(summaryScaleRaw)):(config.scale||2);
         let nextIndex=parseInt(block.getAttribute('data-next-index')||'0',10)||0;
+        let defaultsRequest=0;
 
         function formatAmount(value,precision){
             const num=Number(value);
@@ -288,6 +404,68 @@ class TaxEngine
             return formatAmount(getBaseAmount(),config.scale||2);
         }
 
+        function roundValue(value,precision){
+            const scale=Math.max(0,precision||0);
+            const factor=Math.pow(10,scale);
+            return Math.round((Number(value)||0)*factor)/factor;
+        }
+
+        function getDistributionRows(){
+            if(!distributionRoot){return [];}
+            return Array.from(distributionRoot.querySelectorAll('[data-repeater-row]'));
+        }
+
+        function getDistributionInput(row,fieldName){
+            if(!row){return null;}
+            const selector='input[name$="['+fieldName+']"]';
+            return row.querySelector(selector);
+        }
+
+        function syncDistributionTotals(baseTotal,taxTotal,netTotal){
+            if(!distributionRoot){return;}
+            const scale=config.scale||2;
+            const rows=getDistributionRows();
+            if(rows.length===0){return;}
+            rows.forEach(function(row){
+                const taxOut=getDistributionInput(row,'tax_total');
+                const netOut=getDistributionInput(row,'net_amount');
+                if(taxOut){taxOut.readOnly=true;}
+                if(netOut){netOut.readOnly=true;}
+            });
+            if(!(baseTotal>0)){
+                rows.forEach(function(row){
+                    const taxOut=getDistributionInput(row,'tax_total');
+                    const netOut=getDistributionInput(row,'net_amount');
+                    if(taxOut){taxOut.value=formatAmount(0,scale);}
+                    if(netOut){netOut.value=formatAmount(0,scale);}
+                });
+                return;
+            }
+            let taxAllocated=0;
+            let netAllocated=0;
+            rows.forEach(function(row,index){
+                const baseInputRow=getDistributionInput(row,'base_amount');
+                const taxOut=getDistributionInput(row,'tax_total');
+                const netOut=getDistributionInput(row,'net_amount');
+                const rowBase=baseInputRow?parseFloat(baseInputRow.value||'0'):0;
+                const safeBase=isFinite(rowBase)?rowBase:0;
+                const ratio=safeBase/baseTotal;
+                let rowTax;
+                let rowNet;
+                if(index===rows.length-1){
+                    rowTax=roundValue(taxTotal-taxAllocated,scale);
+                    rowNet=roundValue(netTotal-netAllocated,scale);
+                }else{
+                    rowTax=roundValue(taxTotal*ratio,scale);
+                    rowNet=roundValue(netTotal*ratio,scale);
+                }
+                taxAllocated=roundValue(taxAllocated+rowTax,scale);
+                netAllocated=roundValue(netAllocated+rowNet,scale);
+                if(taxOut){taxOut.value=formatAmount(rowTax,scale);}
+                if(netOut){netOut.value=formatAmount(rowNet,scale);}
+            });
+        }
+
         function syncRowsToBase(force){
             if(!baseInput){return;}
             const formattedBase=getBaseFormatted();
@@ -322,28 +500,38 @@ class TaxEngine
 
         function updateSummary(){
             const base=getBaseAmount();
+            let excludedTax=0;
+            let includedTax=0;
+            let deductionTax=0;
             let taxAbsolute=0;
-            let taxEffect=0;
             tbody.querySelectorAll('[data-tax-row]').forEach(function(row){
                 const amountInput=row.querySelector('[data-tax-amount]');
-                const amount=parseFloat(amountInput&&amountInput.value||'0');
+                const rawAmount=parseFloat(amountInput&&amountInput.value||'0');
+                const amount=Math.abs(isFinite(rawAmount)?rawAmount:0);
                 if(!isFinite(amount)){return;}
                 const type=normalizeType(row.dataset.taxType);
-                taxAbsolute+=Math.abs(amount);
+                taxAbsolute+=amount;
                 if(type==='deduction'){
-                    taxEffect-=amount;
+                    deductionTax+=amount;
                 }else if(type==='included'){
-                    return;
+                    includedTax+=amount;
                 }else{
-                    taxEffect+=amount;
+                    excludedTax+=amount;
                 }
             });
-            const grand=base+taxEffect;
-            if(summary.base){summary.base.textContent=formatAmount(base,config.scale||2);}
-            if(summary.tax){summary.tax.textContent=formatAmount(taxAbsolute,config.scale||2);}
-            if(summary.grand){summary.grand.textContent=formatAmount(grand,config.scale||2);}
-            if(totalInput){totalInput.value=formatAmount(grand,config.scale||2);}
+            const grandAmount=base+excludedTax;
+            const netPayable=grandAmount-deductionTax;
+            if(summary.base){summary.base.textContent=formatAmount(base,summaryScale);}
+            if(summary.excluded){summary.excluded.textContent=formatAmount(excludedTax,summaryScale);}
+            if(summary.included){summary.included.textContent=formatAmount(includedTax,summaryScale);}
+            if(summary.amount){summary.amount.textContent=formatAmount(grandAmount,summaryScale);}
+            if(summary.deduction){summary.deduction.textContent=formatAmount(deductionTax,summaryScale);}
+            if(summary.net){summary.net.textContent=formatAmount(netPayable,summaryScale);}
+            if(summary.tax){summary.tax.textContent=formatAmount(taxAbsolute,summaryScale);}
+            if(summary.grand){summary.grand.textContent=formatAmount(netPayable,summaryScale);}
+            if(totalInput){totalInput.value=formatAmount(netPayable,config.scale||2);}
             if(taxInput){taxInput.value=formatAmount(taxAbsolute,config.scale||2);}
+            syncDistributionTotals(base,taxAbsolute,netPayable);
         }
 
         function filterRates(select,masterId){
@@ -413,6 +601,83 @@ class TaxEngine
             toggleAddState();
         }
 
+        function addRowFromDefaults(line){
+            addRow();
+            const rows=tbody.querySelectorAll('[data-tax-row]');
+            const row=rows[rows.length-1];
+            if(!row){return;}
+            const master=row.querySelector('[data-tax-master]');
+            const rate=row.querySelector('[data-tax-rate]');
+            if(master&&line&&line.tax_master_id!==undefined&&line.tax_master_id!==null){
+                master.value=String(line.tax_master_id);
+            }
+            if(rate){
+                filterRates(rate,master?master.value:'');
+                if(line&&line.tax_rate_id!==undefined&&line.tax_rate_id!==null){
+                    rate.value=String(line.tax_rate_id);
+                }
+            }
+            recalcRow(row);
+            updateSummary();
+        }
+
+        function clearRows(){
+            Array.from(tbody.querySelectorAll('[data-tax-row]')).forEach(function(row){row.remove();});
+            toggleAddState();
+            updateSummary();
+        }
+
+        function applyDefaultRows(rows){
+            clearRows();
+            if(!Array.isArray(rows)||rows.length===0){
+                addRow();
+                return;
+            }
+            const maxRows=config.maxRows||0;
+            rows.forEach(function(line,index){
+                if(maxRows&&index>=maxRows){return;}
+                addRowFromDefaults(line);
+            });
+            toggleAddState();
+        }
+
+        function loadDefaultsFromSource(){
+            if(!sourceInput||!defaultsUrl){return;}
+            const selectedId=parseInt(sourceInput.value||'0',10)||0;
+            if(!selectedId){return;}
+            const requestId=++defaultsRequest;
+            const url=new URL(defaultsUrl,window.location.href);
+            url.searchParams.set('source_id',String(selectedId));
+            if(sourceFieldName){
+                url.searchParams.set('source_field',sourceFieldName);
+            }
+            if(partyInput){
+                const partyId=parseInt(partyInput.value||'0',10)||0;
+                if(partyId>0){
+                    url.searchParams.set('party_id',String(partyId));
+                    if(partyFieldName){
+                        url.searchParams.set('party_field',partyFieldName);
+                    }
+                    if(partyFieldName==='vendor_id'){
+                        url.searchParams.set('vendor_id',String(partyId));
+                    }
+                    if(partyFieldName==='company_id'){
+                        url.searchParams.set('company_id',String(partyId));
+                    }
+                }
+            }
+            fetch(url.toString(),{headers:{'Accept':'application/json'}})
+                .then(function(resp){return resp.json();})
+                .then(function(payload){
+                    if(requestId!==defaultsRequest){return;}
+                    if(!payload||payload.success!==true){return;}
+                    applyDefaultRows(payload.rows||[]);
+                })
+                .catch(function(){
+                    /* Keep manual entry when defaults are unavailable. */
+                });
+        }
+
         function removeRow(button){
             if(!button){return;}
             const row=button.closest('[data-tax-row]');
@@ -454,6 +719,28 @@ class TaxEngine
             }
         });
 
+        if(distributionRoot){
+            distributionRoot.addEventListener('input',function(event){
+                const target=event.target;
+                if(target&&target.matches('input[name$="[base_amount]"]')){
+                    recalcAll();
+                }
+            });
+            document.addEventListener('crud:hasManyRowAdded',function(event){
+                const detail=event&&event.detail?event.detail:{};
+                const container=detail.container||null;
+                if(!container||container!==distributionRoot){return;}
+                const row=detail.row||null;
+                if(row){
+                    const taxOut=getDistributionInput(row,'tax_total');
+                    const netOut=getDistributionInput(row,'net_amount');
+                    if(taxOut){taxOut.readOnly=true;}
+                    if(netOut){netOut.readOnly=true;}
+                }
+                recalcAll();
+            });
+        }
+
         if(addBtn){
             addBtn.addEventListener('click',function(){
                 addRow();
@@ -463,6 +750,19 @@ class TaxEngine
         if(baseInput){
             baseInput.addEventListener('input',function(){
                 syncRowsToBase(true);
+            });
+        }
+
+        if(sourceInput){
+            sourceInput.addEventListener('change',function(){
+                loadDefaultsFromSource();
+            });
+        }
+        if(partyInput){
+            partyInput.addEventListener('change',function(){
+                if(sourceInput&&parseInt(sourceInput.value||'0',10)>0){
+                    loadDefaultsFromSource();
+                }
             });
         }
 
@@ -571,6 +871,152 @@ HTML;
         }
         unset($row);
         return $rows;
+    }
+
+    public static function resolveDefaultRowsFromSource(array $schema, string $sourceField, int $sourceId, array $context = []): array
+    {
+        $config = self::getConfig($schema);
+        if (!$config || $sourceId <= 0) {
+            return [];
+        }
+        $fields = $schema['fields'] ?? [];
+        if ($sourceField === '') {
+            $sourceField = (string) ($config['source_field'] ?? 'purchase_head');
+        }
+        $fieldMeta = $fields[$sourceField] ?? null;
+        if (!is_array($fieldMeta)) {
+            return [];
+        }
+        if (strtolower((string) ($fieldMeta['relation'] ?? '')) !== 'belongsto') {
+            return [];
+        }
+        $sourceModel = strtolower((string) ($fieldMeta['model'] ?? ''));
+        if (!in_array($sourceModel, ['master_items', 'receivable_heads'], true)) {
+            return [];
+        }
+
+        $pdo = Database::getInstance()->getConnection();
+        if ($sourceModel === 'receivable_heads') {
+            $stmt = $pdo->prepare('SELECT h.tax_master_ids, h.tax_rate_ids, h.tax_rate_ids_interstate FROM receivable_heads rh LEFT JOIN hsn_sac h ON h.id = rh.hsn_sac WHERE rh.id = ? LIMIT 1');
+        } else {
+            $stmt = $pdo->prepare('SELECT h.tax_master_ids, h.tax_rate_ids, h.tax_rate_ids_interstate FROM master_items mi LEFT JOIN hsn_sac h ON h.id = mi.hsn_sac WHERE mi.id = ? LIMIT 1');
+        }
+        $stmt->execute([$sourceId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        if (!$row) {
+            return [];
+        }
+
+        $useInterstate = false;
+        $partyField = strtolower(trim((string) ($context['party_field'] ?? '')));
+        $partyId = (int) ($context['party_id'] ?? 0);
+        $vendorId = (int) ($context['vendor_id'] ?? 0);
+        $companyId = (int) ($context['company_id'] ?? 0);
+        if ($partyField === '' && $vendorId > 0) {
+            $partyField = 'vendor_id';
+            $partyId = $vendorId;
+        } elseif ($partyField === '' && $companyId > 0) {
+            $partyField = 'company_id';
+            $partyId = $companyId;
+        } elseif ($partyId <= 0 && $partyField === 'vendor_id' && $vendorId > 0) {
+            $partyId = $vendorId;
+        } elseif ($partyId <= 0 && $partyField === 'company_id' && $companyId > 0) {
+            $partyId = $companyId;
+        }
+        $orgId = (int) ($context['org_id'] ?? 0);
+        if ($partyId > 0 && $orgId > 0) {
+            $stateStmt = null;
+            if ($partyField === 'company_id') {
+                $stateStmt = $pdo->prepare('SELECT oc.state AS org_state, cc.state AS party_state
+                    FROM organisations o
+                    LEFT JOIN master_city oc ON oc.id = o.firm_city
+                    LEFT JOIN companies c ON c.id = :party_id
+                    LEFT JOIN master_city cc ON cc.id = c.company_city
+                    WHERE o.id = :org_id
+                    LIMIT 1');
+            } else {
+                $stateStmt = $pdo->prepare('SELECT oc.state AS org_state, vc.state AS party_state
+                    FROM organisations o
+                    LEFT JOIN master_city oc ON oc.id = o.firm_city
+                    LEFT JOIN vendors v ON v.id = :party_id
+                    LEFT JOIN master_city vc ON vc.id = v.vendor_city
+                    WHERE o.id = :org_id
+                    LIMIT 1');
+            }
+            $stateStmt->execute([
+                'party_id' => $partyId,
+                'org_id' => $orgId,
+            ]);
+            $stateRow = $stateStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            if ($stateRow) {
+                $orgState = strtolower(trim((string) ($stateRow['org_state'] ?? '')));
+                $partyState = strtolower(trim((string) ($stateRow['party_state'] ?? '')));
+                if ($orgState !== '' && $partyState !== '' && $orgState !== $partyState) {
+                    $useInterstate = true;
+                }
+            }
+        }
+
+        $masterIds = self::parseCsvIds($row['tax_master_ids'] ?? '');
+        $interstateRateIds = self::parseCsvIds($row['tax_rate_ids_interstate'] ?? '');
+        $rateIds = $useInterstate && !empty($interstateRateIds)
+            ? $interstateRateIds
+            : self::parseCsvIds($row['tax_rate_ids'] ?? '');
+        if (empty($masterIds) && empty($rateIds)) {
+            return [];
+        }
+
+        $rateMap = [];
+        foreach (self::loadTaxRates() as $rate) {
+            $rateMap[(int) $rate['id']] = $rate;
+        }
+
+        $resolved = [];
+        foreach ($rateIds as $rateId) {
+            if (!isset($rateMap[$rateId])) {
+                continue;
+            }
+            $rate = $rateMap[$rateId];
+            $resolved[] = [
+                'tax_master_id' => (int) ($rate['tax_master_id'] ?? 0),
+                'tax_rate_id' => (int) $rateId,
+                'tax_percent' => (float) ($rate['tax_rate'] ?? 0),
+                'tax_type' => self::normalizeTaxType($rate['tax_type'] ?? null),
+            ];
+        }
+
+        if (empty($resolved) && !empty($masterIds)) {
+            foreach ($masterIds as $masterId) {
+                $picked = null;
+                foreach ($rateMap as $rate) {
+                    if ((int) ($rate['tax_master_id'] ?? 0) !== (int) $masterId) {
+                        continue;
+                    }
+                    if ($picked === null) {
+                        $picked = $rate;
+                        continue;
+                    }
+                    $pickedDate = (string) ($picked['effective_from'] ?? '0000-00-00');
+                    $rateDate = (string) ($rate['effective_from'] ?? '0000-00-00');
+                    if ($rateDate >= $pickedDate) {
+                        $picked = $rate;
+                    }
+                }
+                if (!$picked) {
+                    continue;
+                }
+                $resolved[] = [
+                    'tax_master_id' => (int) ($picked['tax_master_id'] ?? 0),
+                    'tax_rate_id' => (int) ($picked['id'] ?? 0),
+                    'tax_percent' => (float) ($picked['tax_rate'] ?? 0),
+                    'tax_type' => self::normalizeTaxType($picked['tax_type'] ?? null),
+                ];
+            }
+        }
+
+        return array_values(array_filter($resolved, function ($line) {
+            return !empty($line['tax_master_id']) && !empty($line['tax_rate_id']);
+        }));
     }
 
     public static function prepareRequest(array $schema, array $request): ?array
@@ -754,6 +1200,21 @@ HTML;
         }
         unset($row);
         return $cache = $rows ?: [];
+    }
+
+    protected static function parseCsvIds($value): array
+    {
+        if (!is_string($value) || trim($value) === '') {
+            return [];
+        }
+        $out = [];
+        foreach (explode(',', $value) as $part) {
+            $id = (int) trim($part);
+            if ($id > 0) {
+                $out[$id] = $id;
+            }
+        }
+        return array_values($out);
     }
 
     protected static function toFloat($value): float

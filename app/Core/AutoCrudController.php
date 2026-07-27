@@ -229,6 +229,7 @@ class AutoCrudController extends Controller {
         }
 
         $form = FormBuilder::build($this->schema, $record);
+        $form .= $this->extraFormScript();
 
         if ($this->shouldUseModalForms() && $this->isModalRequest()) {
             echo $form;
@@ -544,8 +545,10 @@ class AutoCrudController extends Controller {
         if ($companyId <= 0 && $derivedCompanyId !== null) {
             $companyId = $derivedCompanyId;
         }
-        if ($orgId <= 0 || $companyId <= 0) {
-            $this->redirectAfterBulkPayment('error', 'Unable to resolve organisation or company for the selected ' . $pluralLabel . '.');
+        $requiresCompany = $companyField !== null;
+        if ($orgId <= 0 || ($requiresCompany && $companyId <= 0)) {
+            $scopeText = $requiresCompany ? 'organisation or company' : 'organisation';
+            $this->redirectAfterBulkPayment('error', 'Unable to resolve ' . $scopeText . ' for the selected ' . $pluralLabel . '.');
         }
 
         $userId = $this->currentUserId();
@@ -568,6 +571,9 @@ class AutoCrudController extends Controller {
             'createdby',
             'updatedby',
         ];
+        $columns = array_values(array_filter($columns, function (string $column): bool {
+            return $this->relationHasColumn('payments', $column);
+        }));
         $columnSql = implode(',', array_map(function ($col) {
             return '`' . $col . '`';
         }, $columns));
@@ -596,25 +602,29 @@ class AutoCrudController extends Controller {
                 $intercompanyAmountValue = $counterpartyType === 'intercompany'
                     ? ($intercompanyAmountInput > 0 ? $intercompanyAmountInput : $amount)
                     : null;
-                $payload = [
-                    $orgId,
-                    $companyId,
-                    $vendorId > 0 ? $vendorId : null,
-                    $billRef,
-                    $amount,
-                    $paymentDate,
-                    $paymentMode,
-                    $paymentType,
-                    $paymentDirection,
-                    $settlementFor,
-                    $counterpartyType,
-                    $debitNoteRef > 0 ? $debitNoteRef : null,
-                    $intercompanyAmountValue,
-                    $paymentRefNo !== '' ? $paymentRefNo : null,
-                    $remark !== '' ? $remark : null,
-                    $userId,
-                    $userId,
+                $valueMap = [
+                    'org_id' => $orgId,
+                    'company_id' => $companyId > 0 ? $companyId : null,
+                    'vendor_id' => $vendorId > 0 ? $vendorId : null,
+                    'bill_id' => $billRef,
+                    'amount' => $amount,
+                    'payment_date' => $paymentDate,
+                    'payment_mode' => $paymentMode,
+                    'payment_type' => $paymentType,
+                    'payment_direction' => $paymentDirection,
+                    'settlement_for' => $settlementFor,
+                    'counterparty_type' => $counterpartyType,
+                    'debit_note_id' => $debitNoteRef > 0 ? $debitNoteRef : null,
+                    'intercompany_amount' => $intercompanyAmountValue,
+                    'payment_ref_no' => $paymentRefNo !== '' ? $paymentRefNo : null,
+                    'remark' => $remark !== '' ? $remark : null,
+                    'createdby' => $userId,
+                    'updatedby' => $userId,
                 ];
+                $payload = [];
+                foreach ($columns as $column) {
+                    $payload[] = $valueMap[$column] ?? null;
+                }
                 $insertStmt->execute($payload);
                 $createdPaymentIds[] = (int) $this->model->db->lastInsertId();
             }
@@ -737,7 +747,9 @@ class AutoCrudController extends Controller {
         if ($this->schemaHasField('is_deleted')) {
             $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
         }
-        if ($this->schemaHasField('org_id')) {
+        // users.org_id holds a comma-separated list (a user can belong to several firms), so an
+        // exact-match scope against the header's single active firm doesn't apply — show all users.
+        if ($this->table !== 'users' && $this->schemaHasField('org_id')) {
             $this->applyOrgScope($conditions, $params);
         }
         $sql = 'SELECT * FROM `' . $this->table . '`';
@@ -936,21 +948,43 @@ class AutoCrudController extends Controller {
         $actionParam = $_GET['action'] ?? 'index';
         $modelEsc = htmlspecialchars($modelParam, ENT_QUOTES);
         $tableCaption = $this->schema['caption'] ?? ucfirst($modelParam);
+        $listingTabs = $this->getDynamicListingTabs();
+        $activeListingTab = '';
+        if (!empty($listingTabs)) {
+            $requestedTab = (string) ($_GET['list_tab'] ?? '');
+            $activeListingTab = array_key_exists($requestedTab, $listingTabs)
+                ? $requestedTab
+                : (string) array_key_first($listingTabs);
+        }
         $columns = !empty($rows) ? array_keys($rows[0]) : array_keys($this->schema['fields']);
         $columns = $this->filterListingColumns($columns);
         [$columns, $auditColumns] = $this->splitAuditColumns($columns);
         $showAuditColumn = !empty($auditColumns);
         $hasStatusField = $this->schemaHasField('status');
-        $isBillsModule = ($this->table === 'bills');
         $isPaymentsModule = ($this->table === 'payments');
+        $supportsReimbursement = $this->schemaHasField('is_reimbursement');
+        $hasReimbursementNoteField = $this->schemaHasField('reimbursement_note_id');
+        $hasCompanyField = $this->schemaHasField('company_id');
+        $hasOrgField = $this->schemaHasField('org_id');
         $paymentSourceMeta = $this->getPaymentSourceMeta();
         $bulkPaymentUiEnabled = $paymentSourceMeta && method_exists($this, 'buildBulkPaymentModal');
-        $reimbursementAggregationEnabled = $isBillsModule
+        $reimbursementAggregationEnabled = $supportsReimbursement
             && AccessControl::can('debit_notes', 'store')
             && method_exists($this, 'buildReimbursementAggregationModal')
             && method_exists($this, 'buildReimbursementAggregationScript');
-        $showReimbursementFilter = $isBillsModule && $this->schemaHasField('is_reimbursement');
+        $showReimbursementFilter = $supportsReimbursement;
         $reimbursementFilter = $showReimbursementFilter ? ($_GET['reimbursement'] ?? '') : '';
+        $linkedCompanyFilterConfig = !$hasCompanyField ? $this->resolveLinkedCompanyFilterConfig() : null;
+        $showCompanyFilter = $hasCompanyField || $linkedCompanyFilterConfig !== null;
+        $companyFilter = $showCompanyFilter ? (int) ($_GET['company_id'] ?? 0) : 0;
+        $companyFilterOptions = [];
+        if ($showCompanyFilter) {
+            if ($hasCompanyField && !empty($this->schema['fields']['company_id'])) {
+                $companyFilterOptions = $this->loadRelationOptions($this->schema['fields']['company_id']);
+            } elseif ($linkedCompanyFilterConfig !== null) {
+                $companyFilterOptions = $linkedCompanyFilterConfig['options'];
+            }
+        }
         $showPaymentDirectionFilter = $isPaymentsModule && $this->schemaHasField('payment_direction');
         $paymentDirectionFilter = $showPaymentDirectionFilter ? ($_GET['payment_direction'] ?? '') : '';
         $bulkPaymentState = $bulkPaymentUiEnabled ? ($_GET['bulk_payment'] ?? '') : '';
@@ -994,10 +1028,24 @@ class AutoCrudController extends Controller {
             }));
         }
 
+        if ($showCompanyFilter && $companyFilter > 0) {
+            if ($hasCompanyField) {
+                $rows = array_values(array_filter($rows, function ($row) use ($companyFilter) {
+                    return (int) ($row['company_id'] ?? 0) === $companyFilter;
+                }));
+            } elseif ($linkedCompanyFilterConfig !== null) {
+                $rows = $this->filterRowsByLinkedCompany($rows, $companyFilter, $linkedCompanyFilterConfig);
+            }
+        }
+
         if ($showPaymentDirectionFilter && in_array($paymentDirectionFilter, ['outgoing', 'incoming'], true)) {
             $rows = array_values(array_filter($rows, function ($row) use ($paymentDirectionFilter) {
                 return (string) ($row['payment_direction'] ?? '') === $paymentDirectionFilter;
             }));
+        }
+
+        if ($activeListingTab !== '') {
+            $rows = $this->filterRowsForDynamicListingTab($rows, $activeListingTab);
         }
 
         $totalRows = count($rows);
@@ -1015,11 +1063,42 @@ class AutoCrudController extends Controller {
         $paymentDirectionQueryString = ($showPaymentDirectionFilter && $paymentDirectionFilter !== '')
             ? '&payment_direction=' . rawurlencode($paymentDirectionFilter)
             : '';
-        $baseLink = '?model=' . rawurlencode($modelParam) . $actionQueryString . '&perPage=' . $perPage . $searchQueryString . $columnsQueryString . $paymentDirectionQueryString;
-        $resetLink = '?model=' . rawurlencode($modelParam) . $actionQueryString;
+        $reimbursementQueryString = ($showReimbursementFilter && $reimbursementFilter !== '')
+            ? '&reimbursement=' . rawurlencode($reimbursementFilter)
+            : '';
+        $companyQueryString = ($showCompanyFilter && $companyFilter > 0)
+            ? '&company_id=' . $companyFilter
+            : '';
+        $listTabQueryString = $activeListingTab !== ''
+            ? '&list_tab=' . rawurlencode($activeListingTab)
+            : '';
+        $baseLink = '?model=' . rawurlencode($modelParam) . $actionQueryString . '&perPage=' . $perPage . $searchQueryString . $columnsQueryString . $paymentDirectionQueryString . $reimbursementQueryString . $companyQueryString . $listTabQueryString;
+        $resetLink = '?model=' . rawurlencode($modelParam) . $actionQueryString . $listTabQueryString;
+        $showBulkPaymentAction = $bulkPaymentUiEnabled && $this->shouldRenderBulkPaymentAction($activeListingTab);
+        $showReimbursementAggregationAction = $reimbursementAggregationEnabled && $this->shouldRenderReimbursementAggregationAction($activeListingTab);
+        $reimbursementButtonLabel = $this->getReimbursementAggregationButtonLabel($activeListingTab);
 
         $html = '<div class="row" id="dynamicCrudList">';
         $html .= '<div class="col-12">';
+
+        if (!empty($listingTabs)) {
+            $query = $_GET;
+            unset($query['page']);
+            $query['model'] = $modelParam;
+            $query['action'] = $actionParam;
+            $html .= '<div class="mb-4">';
+            $html .= '<ul class="nav nav-tabs nav-tabs-custom nav-success" role="tablist">';
+            foreach ($listingTabs as $tabId => $tabLabel) {
+                $query['list_tab'] = $tabId;
+                $isActive = $activeListingTab === (string) $tabId ? ' active' : '';
+                $tabLink = '?' . http_build_query($query);
+                $html .= '<li class="nav-item" role="presentation">';
+                $html .= '<a class="nav-link' . $isActive . '" href="' . htmlspecialchars($tabLink, ENT_QUOTES) . '">' . htmlspecialchars((string) $tabLabel, ENT_QUOTES) . '</a>';
+                $html .= '</li>';
+            }
+            $html .= '</ul>';
+            $html .= '</div>';
+        }
 
         $html .= '<div class="card border-0 shadow-sm mb-4">';
         $html .= '<div class="card-body">';
@@ -1027,6 +1106,9 @@ class AutoCrudController extends Controller {
         $html .= '<input type="hidden" name="model" value="' . $modelEsc . '">';
         $html .= '<input type="hidden" name="action" value="' . htmlspecialchars($actionParam, ENT_QUOTES) . '">';
         $html .= '<input type="hidden" name="page" value="1">';
+        if ($activeListingTab !== '') {
+            $html .= '<input type="hidden" name="list_tab" value="' . htmlspecialchars($activeListingTab, ENT_QUOTES) . '">';
+        }
 
         $html .= '<div class="col-xxl-4 col-lg-5">';
         $html .= '<div class="search-box">';
@@ -1076,6 +1158,22 @@ class AutoCrudController extends Controller {
             $html .= '</div>';
         }
 
+        if ($showCompanyFilter) {
+            $html .= '<div class="col-xxl-2 col-md-4">';
+            $html .= '<select name="company_id" class="form-select" id="companyFilter">';
+            $html .= '<option value="">All companies</option>';
+            foreach ($companyFilterOptions as $value => $label) {
+                $valueInt = (int) $value;
+                if ($valueInt <= 0) {
+                    continue;
+                }
+                $selected = ($companyFilter === $valueInt) ? 'selected' : '';
+                $html .= '<option value="' . htmlspecialchars((string) $valueInt, ENT_QUOTES) . '" ' . $selected . '>' . htmlspecialchars((string) $label, ENT_QUOTES) . '</option>';
+            }
+            $html .= '</select>';
+            $html .= '</div>';
+        }
+
         $html .= '<div class="col-xxl-3 col-md-4">';
         $html .= '<div class="dropdown w-100">';
         $html .= '<button class="btn btn-light w-100 dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside">Select Columns (' . count($visibleCols) . ')</button>';
@@ -1110,8 +1208,17 @@ class AutoCrudController extends Controller {
         $html .= '<div class="flex-shrink-0 d-flex flex-wrap align-items-center gap-2">';
         $html .= '<form method="get" action="export.php" class="d-flex align-items-center gap-2" id="exportForm">';
         $html .= '<input type="hidden" name="model" value="' . $modelEsc . '">';
+        if ($activeListingTab !== '') {
+            $html .= '<input type="hidden" name="list_tab" value="' . htmlspecialchars($activeListingTab, ENT_QUOTES) . '">';
+        }
         if ($showPaymentDirectionFilter && $paymentDirectionFilter !== '') {
             $html .= '<input type="hidden" name="payment_direction" value="' . htmlspecialchars($paymentDirectionFilter, ENT_QUOTES) . '">';
+        }
+        if ($showReimbursementFilter && $reimbursementFilter !== '') {
+            $html .= '<input type="hidden" name="reimbursement" value="' . htmlspecialchars($reimbursementFilter, ENT_QUOTES) . '">';
+        }
+        if ($showCompanyFilter && $companyFilter > 0) {
+            $html .= '<input type="hidden" name="company_id" value="' . $companyFilter . '">';
         }
         $html .= '<div class="btn-group">';
         $html .= '<button type="submit" class="btn btn-subtle-success">Export</button>';
@@ -1129,11 +1236,11 @@ class AutoCrudController extends Controller {
         $html .= '</div>';
         $html .= '</div>';
         $html .= '</form>';
-        if ($bulkPaymentUiEnabled) {
+        if ($showBulkPaymentAction) {
             $html .= '<button type="button" class="btn btn-warning" id="bulkPaymentTrigger" data-bs-toggle="modal" data-bs-target="#bulkPaymentModal" disabled><i class="bi bi-cash-coin align-baseline me-1"></i>Record Payment</button>';
         }
-        if ($reimbursementAggregationEnabled) {
-            $html .= '<button type="button" class="btn btn-outline-secondary" id="reimbursementAggregateTrigger" data-bs-toggle="modal" data-bs-target="#reimbursementAggregateModal" disabled><i class="bi bi-arrow-left-right align-baseline me-1"></i>Aggregate Reimbursements</button>';
+        if ($showReimbursementAggregationAction) {
+            $html .= '<button type="button" class="btn btn-outline-secondary" id="reimbursementAggregateTrigger" data-bs-toggle="modal" data-bs-target="#reimbursementAggregateModal" disabled><i class="bi bi-arrow-left-right align-baseline me-1"></i>' . htmlspecialchars($reimbursementButtonLabel, ENT_QUOTES) . '</button>';
         }
         $html .= '<a href="?model=' . $modelEsc . '&action=create" class="btn btn-primary"><i class="bi bi-plus-circle align-baseline me-1"></i>Create</a>';
         $html .= '</div>';
@@ -1195,18 +1302,17 @@ class AutoCrudController extends Controller {
             $html .= '</tr></thead><tbody>';
             foreach ($rows as $row) {
                 $html .= '<tr>';
-                $rowId = htmlspecialchars((string) $row['id'], ENT_QUOTES);
-                $checkboxAttrs = ' value="' . $rowId . '"';
+                $actionRowId = htmlspecialchars((string) $this->resolveListingActionRowId($row, $activeListingTab), ENT_QUOTES);
+                $checkboxValue = htmlspecialchars((string) $this->resolveListingCheckboxValue($row, $activeListingTab), ENT_QUOTES);
+                $checkboxAttrs = ' value="' . $checkboxValue . '"';
                 if ($paymentSourceMeta && !empty($paymentSourceMeta['amount_field'])) {
                     $amountField = $paymentSourceMeta['amount_field'];
                     $amount = isset($row[$amountField]) ? (float) $row[$amountField] : 0;
                     $formattedAmount = htmlspecialchars(number_format($amount, 2, '.', ''), ENT_QUOTES);
                     $checkboxAttrs .= ' data-payment-amount="' . $formattedAmount . '"';
-                    if ($this->table === 'bills') {
-                        $checkboxAttrs .= ' data-bill-amount="' . $formattedAmount . '"';
-                    }
+                    $checkboxAttrs .= ' data-bill-amount="' . $formattedAmount . '"';
                 }
-                if ($this->table === 'bills') {
+                if ($hasCompanyField) {
                     $companyIdRaw = (int) ($row['company_id'] ?? 0);
                     $companyLabel = '';
                     if ($companyIdRaw > 0 && isset($relationMaps['company_id']['options'][$companyIdRaw])) {
@@ -1221,15 +1327,21 @@ class AutoCrudController extends Controller {
                     } else {
                         $checkboxAttrs .= ' data-company-id="" data-company-name=""';
                     }
+                }
+                if ($hasOrgField) {
                     $orgIdRaw = (int) ($row['org_id'] ?? 0);
                     if ($orgIdRaw > 0) {
                         $checkboxAttrs .= ' data-org-id="' . htmlspecialchars((string) $orgIdRaw, ENT_QUOTES) . '"';
                     }
+                }
+                if ($supportsReimbursement) {
                     $isReimb = (int) ($row['is_reimbursement'] ?? 0) === 1 ? '1' : '0';
                     $checkboxAttrs .= ' data-is-reimbursement="' . $isReimb . '"';
-                    $noteLinked = (int) ($row['reimbursement_note_id'] ?? 0);
-                    if ($noteLinked > 0) {
-                        $checkboxAttrs .= ' data-reimbursement-note="' . htmlspecialchars((string) $noteLinked, ENT_QUOTES) . '"';
+                    if ($hasReimbursementNoteField) {
+                        $noteLinked = (int) ($row['reimbursement_note_id'] ?? 0);
+                        if ($noteLinked > 0) {
+                            $checkboxAttrs .= ' data-reimbursement-note="' . htmlspecialchars((string) $noteLinked, ENT_QUOTES) . '"';
+                        }
                     }
                 }
                 $html .= '<td><div class="form-check"><input class="form-check-input" type="checkbox" data-crud-check' . $checkboxAttrs . '><label class="form-check-label"></label></div></td>';
@@ -1242,17 +1354,26 @@ class AutoCrudController extends Controller {
                     $toggleValue = $isActive ? 0 : 1;
                     $toggleLabel = $isActive ? 'Disable' : 'Enable';
                     $toggleIcon = $isActive ? 'ph-power' : 'ph-check-circle';
-                    $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=toggleStatus&id=' . $rowId . '&value=' . $toggleValue . '"><i class="' . $toggleIcon . ' me-2"></i>' . $toggleLabel . '</a>';
+                    $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=toggleStatus&id=' . $actionRowId . '&value=' . $toggleValue . '"><i class="' . $toggleIcon . ' me-2"></i>' . $toggleLabel . '</a>';
                 }
-                if ($paymentSourceMeta && AccessControl::can('payments', 'create')) {
+                if ($showBulkPaymentAction && $paymentSourceMeta && AccessControl::can('payments', 'create')) {
                     $paymentLink = $this->buildSinglePaymentLink($row, $paymentSourceMeta);
                     if ($paymentLink !== null) {
                         $html .= '<a class="dropdown-item" href="' . htmlspecialchars($paymentLink, ENT_QUOTES) . '"><i class="ph-currency-circle-dollar me-2"></i>Record Payment</a>';
                     }
+                } elseif ($showReimbursementAggregationAction && $supportsReimbursement && AccessControl::can('debit_notes', 'store')) {
+                    $reimbLink = $this->buildSingleReimbursementLink($row, $activeListingTab);
+                    if ($reimbLink !== null) {
+                        $html .= '<a class="dropdown-item" href="' . htmlspecialchars($reimbLink, ENT_QUOTES) . '"><i class="ph-arrow-left-right me-2"></i>Reimbursement</a>';
+                    }
                 }
-                $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=show&id=' . $rowId . '"><i class="ph-eye me-2"></i>View</a>';
-                $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=edit&id=' . $rowId . '"><i class="ph-pencil me-2"></i>Edit</a>';
-                $html .= '<a class="dropdown-item text-danger" href="?model=' . $modelEsc . '&action=delete&id=' . $rowId . '" onclick="return confirm(\'Delete this record?\');"><i class="ph-trash me-2"></i>Delete</a>';
+                $receiptLink = $this->buildReceiptLink($row);
+                if ($receiptLink !== null && AccessControl::can('receipts', 'create')) {
+                    $html .= '<a class="dropdown-item" href="' . htmlspecialchars($receiptLink, ENT_QUOTES) . '"><i class="ph-receipt me-2"></i>Record Receipt</a>';
+                }
+                $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=show&id=' . $actionRowId . '"><i class="ph-eye me-2"></i>View</a>';
+                $html .= '<a class="dropdown-item" href="?model=' . $modelEsc . '&action=edit&id=' . $actionRowId . '"><i class="ph-pencil me-2"></i>Edit</a>';
+                $html .= '<a class="dropdown-item text-danger" href="?model=' . $modelEsc . '&action=delete&id=' . $actionRowId . '" onclick="return confirm(\'Delete this record?\');"><i class="ph-trash me-2"></i>Delete</a>';
                 $html .= '</div></div>';
                 $html .= '</td>';
                 foreach ($columns as $col) {
@@ -1366,6 +1487,24 @@ class AutoCrudController extends Controller {
     }
 
     /**
+     * Title: Build single reimbursement link
+     * Description: Overridable hook for modules that support a per-row reimbursement action; base class has none.
+     */
+    protected function buildSingleReimbursementLink(array $row, string $tab): ?string
+    {
+        return null;
+    }
+
+    /**
+     * Title: Build receipt link
+     * Description: Overridable hook for modules (commission, debit_notes) that support a per-row "Record Receipt" action.
+     */
+    protected function buildReceiptLink(array $row): ?string
+    {
+        return null;
+    }
+
+    /**
      * Title: Resolve payment source meta
      * Description: Chooses payment source configuration based on current table/module name.
      */
@@ -1391,6 +1530,21 @@ class AutoCrudController extends Controller {
                     'payment_fk' => 'bill_id',
                     'org_field' => 'org_id',
                     'company_field' => 'company_id',
+                    'default_payment_type' => 'bill_payment',
+                    'default_payment_direction' => 'outgoing',
+                    'default_settlement_for' => 'vendor_bill',
+                    'default_counterparty_type' => 'vendor',
+                ];
+            case 'bills_multi_company':
+                return [
+                    'table' => 'bills_multi_company',
+                    'label' => 'bill',
+                    'plural_label' => 'bills',
+                    'amount_field' => 'net_payable',
+                    'vendor_field' => 'vendor_id',
+                    'payment_fk' => 'bill_id',
+                    'org_field' => 'org_id',
+                    'company_field' => null,
                     'default_payment_type' => 'bill_payment',
                     'default_payment_direction' => 'outgoing',
                     'default_settlement_for' => 'vendor_bill',
@@ -1547,6 +1701,205 @@ class AutoCrudController extends Controller {
         exit;
     }
 
+    /**
+     * Title: Return tax defaults for selected source row
+     * Description: Resolves tax master/rate rows from source entity links (e.g. master item -> HSN/SAC) via JSON.
+     */
+    public function taxDefaults(): void
+    {
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!AccessControl::can($this->table, 'create') && !AccessControl::can($this->table, 'edit')) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied.']);
+            exit;
+        }
+        if (!class_exists('TaxEngine') || !TaxEngine::isEnabled($this->schema)) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Tax integration is not enabled.']);
+            exit;
+        }
+
+        $sourceId = (int) ($_GET['source_id'] ?? 0);
+        $sourceField = trim((string) ($_GET['source_field'] ?? ''));
+        $partyId = (int) ($_GET['party_id'] ?? 0);
+        $partyField = trim((string) ($_GET['party_field'] ?? ''));
+        $vendorId = (int) ($_GET['vendor_id'] ?? 0);
+        $companyId = (int) ($_GET['company_id'] ?? 0);
+        if ($partyId <= 0 && $vendorId > 0) {
+            $partyId = $vendorId;
+            if ($partyField === '') {
+                $partyField = 'vendor_id';
+            }
+        }
+        if ($partyId <= 0 && $companyId > 0) {
+            $partyId = $companyId;
+            if ($partyField === '') {
+                $partyField = 'company_id';
+            }
+        }
+        $orgId = (int) ($this->resolveActiveOrgId() ?? 0);
+        if ($sourceId <= 0) {
+            echo json_encode(['success' => true, 'rows' => []], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+
+        try {
+            $rows = TaxEngine::resolveDefaultRowsFromSource($this->schema, $sourceField, $sourceId, [
+                'party_id' => $partyId,
+                'party_field' => $partyField,
+                'vendor_id' => $vendorId,
+                'company_id' => $companyId,
+                'org_id' => $orgId,
+            ]);
+            echo json_encode(['success' => true, 'rows' => $rows], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            exit;
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Unable to resolve tax defaults.']);
+            exit;
+        }
+    }
+
+    /**
+     * Title: Return relation options
+     * Description: Returns filtered relation options as JSON for dependent field rendering.
+     */
+    public function relationOptions(): void
+    {
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!AccessControl::can($this->table, 'create') && !AccessControl::can($this->table, 'edit')) {
+            http_response_code(403);
+            echo json_encode(['success' => false, 'message' => 'Access denied.']);
+            exit;
+        }
+
+        $field = trim((string) ($_GET['field'] ?? ''));
+        if ($field === '') {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Field is required.']);
+            exit;
+        }
+
+        $fieldMeta = $this->schema['fields'][$field] ?? null;
+        if (!is_array($fieldMeta) || empty($fieldMeta['model']) || empty($fieldMeta['relation'])) {
+            http_response_code(404);
+            echo json_encode(['success' => false, 'message' => 'Relation field not found.']);
+            exit;
+        }
+
+        $relationType = strtolower((string) ($fieldMeta['relation'] ?? ''));
+        if (!in_array($relationType, ['belongsto', 'hasmany'], true)) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'Unsupported relation type.']);
+            exit;
+        }
+
+        $table = (string) $fieldMeta['model'];
+        if (!$this->relationTableExists($table)) {
+            echo json_encode(['success' => true, 'options' => []], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+
+        $valueColumn = trim((string) ($fieldMeta['option_value'] ?? 'id'));
+        if ($valueColumn === '' || !preg_match('/^[a-zA-Z0-9_]+$/', $valueColumn) || !$this->relationHasColumn($table, $valueColumn)) {
+            $valueColumn = 'id';
+        }
+        $optionTextRaw = (string) ($fieldMeta['option_text'] ?? '');
+        $labelColumns = $this->resolveRelationLabelColumnsList($table, $optionTextRaw);
+        $columnsToSelect = array_unique(array_merge([$valueColumn], $labelColumns));
+
+        $conditions = [];
+        $params = [];
+        if ($this->relationHasColumn($table, 'is_deleted')) {
+            $conditions[] = '(is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        if ($this->relationHasColumn($table, 'status')) {
+            $conditions[] = '(status = 1 OR status IS NULL)';
+        }
+        // Users are assigned to companies/vendors across firms by an admin, not scoped to the
+        // admin's own active firm, so skip the auto active-org restriction for this module.
+        if ($this->table !== 'users' && $this->relationHasColumn($table, 'org_id')) {
+            $activeOrgId = $this->resolveActiveOrgId();
+            if ($activeOrgId !== null) {
+                $conditions[] = '(`org_id` = :orgId OR `org_id` IS NULL OR `org_id` = 0)';
+                $params['orgId'] = $activeOrgId;
+            }
+        }
+
+        $filterColumn = trim((string) ($_GET['filter_column'] ?? ''));
+        if ($filterColumn !== '' && preg_match('/^[a-zA-Z0-9_]+$/', $filterColumn) && $this->relationHasColumn($table, $filterColumn)) {
+            $filterValuesRaw = $_GET['filter_values'] ?? ($_GET['filter'] ?? []);
+            $filterValues = [];
+            if (is_array($filterValuesRaw)) {
+                foreach ($filterValuesRaw as $single) {
+                    $single = trim((string) $single);
+                    if ($single !== '') {
+                        $filterValues[] = $single;
+                    }
+                }
+            } else {
+                $filterValues = array_values(array_filter(array_map('trim', explode(',', (string) $filterValuesRaw)), 'strlen'));
+            }
+            $filterValues = array_values(array_unique($filterValues));
+            if (!empty($filterValues)) {
+                $holders = [];
+                foreach ($filterValues as $index => $value) {
+                    $paramName = 'f' . $index;
+                    $holders[] = ':' . $paramName;
+                    $params[$paramName] = $value;
+                }
+                $conditions[] = '`' . $filterColumn . '` IN (' . implode(', ', $holders) . ')';
+            }
+        }
+
+        $selectParts = array_map(static function ($column) {
+            return '`' . $column . '`';
+        }, $columnsToSelect);
+        $sql = 'SELECT ' . implode(', ', $selectParts) . ' FROM `' . $table . '`';
+        if (!empty($conditions)) {
+            $sql .= ' WHERE ' . implode(' AND ', $conditions);
+        }
+        $orderColumns = array_map(static function ($column) {
+            return '`' . $column . '`';
+        }, $labelColumns);
+        if (!empty($orderColumns)) {
+            $sql .= ' ORDER BY ' . implode(', ', $orderColumns);
+        }
+
+        try {
+            $stmt = $this->model->db->prepare($sql);
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Unable to load relation options.']);
+            exit;
+        }
+
+        $options = [];
+        foreach ($rows as $row) {
+            $value = $row[$valueColumn] ?? null;
+            if ($value === null || $value === '') {
+                continue;
+            }
+            $labelParts = [];
+            foreach ($labelColumns as $column) {
+                $part = trim((string) ($row[$column] ?? ''));
+                if ($part !== '') {
+                    $labelParts[] = $part;
+                }
+            }
+            $label = !empty($labelParts) ? implode(' - ', $labelParts) : (string) $value;
+            $options[] = [
+                'value' => (string) $value,
+                'label' => $label,
+            ];
+        }
+
+        echo json_encode(['success' => true, 'options' => $options], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit;
+    }
+
     protected function filterListingColumns(array $columns): array {
         $defaultHidden = ['is_deleted'];
         $fields = $this->schema['fields'] ?? [];
@@ -1557,6 +1910,130 @@ class AutoCrudController extends Controller {
                 return $props['list'] !== false;
             }
             return !in_array($column, $defaultHidden, true);
+        }));
+    }
+
+    protected function getDynamicListingTabs(): array
+    {
+        return [];
+    }
+
+    protected function filterRowsForDynamicListingTab(array $rows, string $tab): array
+    {
+        return $rows;
+    }
+
+    protected function shouldRenderBulkPaymentAction(string $tab): bool
+    {
+        return true;
+    }
+
+    protected function shouldRenderReimbursementAggregationAction(string $tab): bool
+    {
+        return true;
+    }
+
+    protected function getReimbursementAggregationButtonLabel(string $tab): string
+    {
+        return 'Aggregate Reimbursements';
+    }
+
+    protected function resolveListingCheckboxValue(array $row, string $tab)
+    {
+        return $row['id'] ?? '';
+    }
+
+    protected function resolveListingActionRowId(array $row, string $tab)
+    {
+        return $row['id'] ?? '';
+    }
+
+    protected function resolveLinkedCompanyFilterConfig(): ?array
+    {
+        $hasMany = $this->schema['has_many'] ?? [];
+        if (!is_array($hasMany) || empty($hasMany)) {
+            return null;
+        }
+
+        foreach ($hasMany as $relation) {
+            if (!is_array($relation)) {
+                continue;
+            }
+            $childModel = trim((string) ($relation['model'] ?? ''));
+            $parentForeignKey = trim((string) ($relation['foreign_key'] ?? ''));
+            if ($childModel === '' || $parentForeignKey === '') {
+                continue;
+            }
+
+            $childSchema = $this->loadSchemaByModel($childModel);
+            if (empty($childSchema['table']) || empty($childSchema['fields']['company_id'])) {
+                continue;
+            }
+
+            $companyField = $childSchema['fields']['company_id'];
+            $isBelongsTo = strtolower((string) ($companyField['relation'] ?? '')) === 'belongsto';
+            if (!$isBelongsTo || empty($companyField['model'])) {
+                continue;
+            }
+
+            return [
+                'table' => (string) $childSchema['table'],
+                'parent_key' => $parentForeignKey,
+                'options' => $this->loadRelationOptions($companyField),
+            ];
+        }
+
+        return null;
+    }
+
+    protected function filterRowsByLinkedCompany(array $rows, int $companyId, array $config): array
+    {
+        if ($companyId <= 0 || empty($rows)) {
+            return $rows;
+        }
+        $table = trim((string) ($config['table'] ?? ''));
+        $parentKey = trim((string) ($config['parent_key'] ?? ''));
+        if ($table === '' || $parentKey === '' || !$this->relationTableExists($table)) {
+            return $rows;
+        }
+
+        $rowIds = [];
+        foreach ($rows as $row) {
+            $rowId = (int) ($row['id'] ?? 0);
+            if ($rowId > 0) {
+                $rowIds[$rowId] = $rowId;
+            }
+        }
+        if (empty($rowIds)) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($rowIds), '?'));
+        $sql = 'SELECT DISTINCT `' . $parentKey . '` AS parent_id FROM `' . $table . '` WHERE `company_id` = ? AND `' . $parentKey . '` IN (' . $placeholders . ')';
+        $params = array_merge([$companyId], array_values($rowIds));
+        if ($this->relationHasColumn($table, 'is_deleted')) {
+            $sql .= ' AND (is_deleted = 0 OR is_deleted IS NULL)';
+        }
+        if ($this->relationHasColumn($table, 'status')) {
+            $sql .= ' AND (status = 1 OR status IS NULL)';
+        }
+
+        $stmt = $this->model->db->prepare($sql);
+        $stmt->execute($params);
+        $allowedIds = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $item) {
+            $parentId = (int) ($item['parent_id'] ?? 0);
+            if ($parentId > 0) {
+                $allowedIds[$parentId] = true;
+            }
+        }
+        if (empty($allowedIds)) {
+            return [];
+        }
+
+        return array_values(array_filter($rows, function ($row) use ($allowedIds) {
+            $rowId = (int) ($row['id'] ?? 0);
+            return $rowId > 0 && isset($allowedIds[$rowId]);
         }));
     }
 

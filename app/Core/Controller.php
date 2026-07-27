@@ -44,6 +44,12 @@ class Controller {
         return (int) ($this->resolveActiveOrgId() ?? 0);
     }
 
+    /**
+     * Override in subclasses to append extra <script> HTML after the form.
+     * Called by create() and edit() in PaymentsController / AutoCrudController.
+     */
+    protected function extraFormScript(): string { return ''; }
+
     protected function applyOrgScope(array &$conditions, array &$params, string $column = 'org_id', ?string $tableAlias = null, string $paramName = '__activeOrgId'): void
     {
         $orgId = $this->resolveActiveOrgId();

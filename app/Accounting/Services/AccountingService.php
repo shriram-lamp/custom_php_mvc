@@ -65,6 +65,86 @@ class AccountingService
         ];
     }
 
+    private function assertEditable(array $voucher): void
+    {
+        if (($voucher['module'] ?? '') !== 'entries') {
+            throw new InvalidArgumentException('This entry is linked to another record and cannot be edited or deleted here.');
+        }
+    }
+
+    public function updateVoucher(int $orgId, int $voucherId, array $payload): array
+    {
+        $voucher = $this->vouchers->find($voucherId, $orgId);
+        if (!$voucher) {
+            throw new InvalidArgumentException('Voucher not found.');
+        }
+        $this->assertEditable($voucher);
+
+        $lines = $this->normalizeLines($payload['lines'] ?? []);
+        if (count($lines) < 2) {
+            throw new InvalidArgumentException('At least two voucher lines are required.');
+        }
+        [$totalDebit, $totalCredit] = $this->calculateTotals($lines);
+        if (round($totalDebit, 2) !== round($totalCredit, 2)) {
+            throw new InvalidArgumentException('Total debit and credit must match.');
+        }
+
+        $journal = $this->journals->findByReference('accounting', $voucherId, $orgId);
+        if (!$journal) {
+            throw new InvalidArgumentException('Journal not found for this entry.');
+        }
+
+        $voucherDate = $payload['voucher_date'] ?? $voucher['voucher_date'];
+
+        $this->db->beginTransaction();
+        try {
+            $this->vouchers->updateCore($voucherId, $orgId, [
+                'voucher_date' => $voucherDate,
+                'narration' => $payload['narration'] ?? null,
+                'reference_no' => $payload['reference_no'] ?? null,
+                'total_amount' => $totalDebit,
+            ]);
+            $this->journals->updateCore((int)$journal['id'], [
+                'voucher_date' => $voucherDate,
+                'narration' => $payload['narration'] ?? null,
+                'total_debit' => $totalDebit,
+                'total_credit' => $totalCredit,
+            ]);
+            $this->journals->deleteLines((int)$journal['id']);
+            $this->journals->insertLines((int)$journal['id'], $lines, $orgId);
+            $this->db->commit();
+        } catch (Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+
+        return $this->getVoucher($orgId, $voucherId);
+    }
+
+    public function deleteVoucher(int $orgId, int $voucherId): void
+    {
+        $voucher = $this->vouchers->find($voucherId, $orgId);
+        if (!$voucher) {
+            throw new InvalidArgumentException('Voucher not found.');
+        }
+        $this->assertEditable($voucher);
+
+        $journal = $this->journals->findByReference('accounting', $voucherId, $orgId);
+
+        $this->db->beginTransaction();
+        try {
+            if ($journal) {
+                $this->journals->deleteLines((int)$journal['id']);
+                $this->journals->delete((int)$journal['id']);
+            }
+            $this->vouchers->delete($voucherId, $orgId);
+            $this->db->commit();
+        } catch (Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
+    }
+
     public function createVoucher(int $orgId, array $payload): array
     {
         $voucherTypeId = (int)($payload['voucher_type_id'] ?? 0);

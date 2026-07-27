@@ -9,7 +9,6 @@
     "email": { "type": "varchar", "length": 255, "unique": true, "caption": "Email Address" },
     "mobile": { "type": "varchar", "length": 20, "caption": "Mobile Number" },
     "username": { "type": "varchar", "length": 255, "unique": true, "caption": "Username" },
-    "password": { "type": "varchar", "length": 255, "caption": "Password" },
     "role_id": { "type": "int", "relation": "belongsTo", "model": "roles", "caption": "Role" },
     "org_id": {
       "type": "text",
@@ -19,13 +18,23 @@
       "input": "checkbox",
       "multiple": true
     },
-    "vendor_id": {
+    "company_id": {
       "type": "text",
       "relation": "hasMany",
-      "model": "vendors",
-      "caption": "Vendors",
+      "model": "companies",
+      "caption": "Companies",
       "input": "checkbox",
       "multiple": true
+    },
+    "password": {
+      "type": "varchar",
+      "length": 255,
+      "input": "password",
+      "caption": "Password",
+      "minlength": 8,
+      "pattern": "(?=.*[0-9])(?=.*[A-Z])[A-Za-z0-9]{8,}",
+      "title": "At least 8 characters, letters and numbers only, with at least one uppercase letter.",
+      "help": "Required when creating a user (min 8 characters, letters and numbers only, at least one uppercase letter). Leave blank when editing to keep the current password."
     },
     "status": {
       "type": "int",

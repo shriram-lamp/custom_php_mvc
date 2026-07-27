@@ -1,0 +1,200 @@
+{
+  "module": "bills_multi_company",
+  "table": "bills_multi_company",
+  "caption": "Bills Multi Company",
+  "list": "dynamic",
+  "fields": {
+    "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Bill ID", "form": false, "list": false },
+    "org_id": { "type": "int", "relation": "belongsTo", "model": "organisations", "caption": "Firm", "list": false },
+    "vendor_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "option_text": "vendor_name,vendor_gst",
+      "model": "vendors",
+      "caption": "Vendor",
+      "quick_create": true,
+      "quick_create_label": "Add Vendor",
+      "detail_panel": {
+        "enabled": true,
+        "title": "Vendor details",
+        "badge": "Vendor",
+        "fields": [
+          { "field": "vendor_name", "label": "Vendor" },
+          { "field": "vendor_incharge", "label": "Contact" },
+          { "field": "vendor_phone", "label": "Phone" },
+          { "field": "vendor_email", "label": "Email" },
+          { "field": "vendor_gst", "label": "GST" },
+          { "field": "vendor_address", "label": "Address" }
+        ]
+      }
+    },
+    "purchase_head": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "master_items",
+      "caption": "Expense Head",
+      "quick_create": true,
+      "quick_create_label": "Add Expense Head"
+    },
+    "reg_no": { "type": "varchar", "length": 50, "caption": "Registration #" },
+    "bill_no": { "type": "varchar", "length": 100, "caption": "Bill # / Invoice #" },
+    "billmonth": { "type": "varchar", "length": 7, "caption": "Bill Month", "input": "month" },
+    "entry_date": { "type": "date", "caption": "Entry Date", "default_today": true, "form": false },
+    "bill_date": { "type": "date", "input": "date", "caption": "Bill Date", "default_today": true },
+    "description": { "type": "text", "caption": "Description", "input": "textarea" },    
+    "bill_copy": { "type": "varchar", "length": 255, "input": "file", "nullable": true, "caption": "Bill Copy" },
+    "is_reimbursement": {
+      "type": "int",
+      "default": 0,
+      "input": "switch",
+      "caption": "Reimbursement",
+      "help": "Toggle when this bill is booked on behalf of another entity"
+    },
+    "reimbursement_note_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "debit_notes",
+      "caption": "Reimbursement",
+      "nullable": true,
+      "form": false,
+      "list": false
+    },
+    "due_date": {
+      "type": "date",
+      "input": "date",
+      "caption": "Due Date",
+      "help": "Defaults to bill date + 7 days",
+      "default_from_field": "bill_date",
+      "default_offset_days": 7
+    },
+    "base_amount": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Base Amount" },
+    "tax_total": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Tax Total" },
+    "net_payable": { "type": "decimal", "precision": 14, "scale": 2, "default": 0, "caption": "Net Payable" },
+    "payment_status": {
+      "type": "varchar",
+      "length": 20,
+      "default": "pending",
+      "input": "select",
+      "options": [
+        { "value": "pending", "label": "Pending" },
+        { "value": "partial", "label": "Partially Paid" },
+        { "value": "paid", "label": "Paid" },
+        { "value": "overdue", "label": "Overdue" }
+      ],
+      "caption": "Payment Status"
+    },
+    "workflow_status": {
+      "type": "varchar",
+      "length": 20,
+      "default": "draft",
+      "input": "select",
+      "options": [
+        { "value": "draft", "label": "Draft" },
+        { "value": "approved", "label": "Approved" },
+        { "value": "billed", "label": "Billed" }
+      ],
+      "caption": "Workflow Status"
+    },
+    "notes": { "type": "text", "caption": "Notes" },
+    "status": {
+      "type": "int",
+      "default": 1,
+      "input": "select",
+      "options": [
+        { "value": 1, "label": "Active" },
+        { "value": 0, "label": "Inactive" }
+      ],
+      "caption": "Status"
+    },
+    "is_deleted": {
+      "type": "int",
+      "default": 0,
+      "input": "select",
+      "options": [
+        { "value": 0, "label": "No" },
+        { "value": 1, "label": "Yes" }
+      ],
+      "caption": "Deleted"
+    },
+    "created": { "type": "timestamp", "default": "CURRENT_TIMESTAMP", "caption": "Created" },
+    "updated": {
+      "type": "timestamp",
+      "default": "CURRENT_TIMESTAMP",
+      "on_update": "CURRENT_TIMESTAMP",
+      "caption": "Updated"
+    },
+    "createdby": { "type": "int", "nullable": true, "caption": "Created By" },
+    "updatedby": { "type": "int", "nullable": true, "caption": "Updated By" }
+  },
+  "required": [
+    "org_id",
+    "vendor_id",
+    "purchase_head",
+    "bill_no",
+    "entry_date",
+    "bill_date",
+    "base_amount",
+    "net_payable"
+  ],
+  "unique_constraints": [
+    {
+      "name": "unique_bill_entry",
+      "fields": ["org_id", "vendor_id", "bill_no", "bill_date"],
+      "description": "Prevent duplicate bill entry from the same vendor on the same date with the same bill number"
+    }
+  ],
+  "has_many": {
+    "company_distribution": {
+      "model": "bills_multi_company_distribution",
+      "layout": "table",
+      "foreign_key": "bills_multi_company_id",
+      "caption": "Company Distribution",
+      "row_caption": "Company Share",
+      "add_label": "Add Company Share",
+      "empty_label": "No company share added yet.",
+      "min_rows": 1,
+      "after_field": "net_payable",
+      "fields": [
+        "company_id",
+        "base_amount",
+        "tax_total",
+        "net_amount",
+        "tax_notes",
+        "line_note"
+      ]
+    }
+  },
+  "tax_integration": {
+    "enabled": true,
+    "mode": "multiple",
+    "taxable_field": "base_amount",
+    "total_field": "net_payable",
+    "tax_total_field": "tax_total",
+    "after_field": "base_amount",
+    "scale": 2,
+    "summary_scale": 0,
+    "percent_scale": 4,
+    "summary_rows": [
+      { "key": "base", "label": "Taxable Amount" },
+      { "key": "excluded", "label": "Total Tax (Excluded)" },
+      { "key": "included", "label": "Total Tax (Included)" },
+      { "key": "amount", "label": "Amount (Grand Total)" },
+      { "key": "deduction", "label": "Total Tax (Deductions)" },
+      { "key": "net", "label": "Net Payable" }
+    ],
+    "default_rates": []
+  },
+  "accounts_integration": true,
+  "accounts_integration_voucher": {
+    "voucher_type": "purchase",
+    "date_field": "bill_date",
+    "amount_field": "net_payable",
+    "party_model": "vendors",
+    "party_field": "vendor_id",
+    "description_fields": ["bill_no", "reg_no"]
+  },
+  "approval_matrix_integration": {
+    "enabled": true,
+    "approval_level": 2
+  }
+}

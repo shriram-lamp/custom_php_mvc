@@ -42,6 +42,11 @@ class Router {
             return;
         }
 
+        if ($action === 'change_password') {
+            $this->handleChangePassword($userModel);
+            return;
+        }
+
         $model = $_GET['model'] ?? null;
         if ($model !== null) {
             $model = str_replace('-', '_', $model);
@@ -166,6 +171,43 @@ class Router {
         if (!$success) {
             $_SESSION['flash_error'] = $message;
         }
+        header('Location: index.php');
+        exit;
+    }
+
+    private function handleChangePassword(User $userModel): void
+    {
+        if (empty($_SESSION['user'])) {
+            $this->respondChangePassword(false, 'Unauthorized');
+            return;
+        }
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->respondChangePassword(false, 'Method not allowed.');
+            return;
+        }
+
+        $userId = (int) ($_SESSION['user']['id'] ?? 0);
+        $currentPassword = (string) ($_POST['current_password'] ?? '');
+        $newPassword = (string) ($_POST['new_password'] ?? '');
+        $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
+
+        $result = $userModel->changeOwnPassword($userId, $currentPassword, $newPassword, $confirmPassword);
+        $this->respondChangePassword($result['success'], $result['message']);
+    }
+
+    private function respondChangePassword(bool $success, string $message): void
+    {
+        $wantsJson = (stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false)
+            || (stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') !== false)
+            || (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'XMLHttpRequest')
+            || $_SERVER['REQUEST_METHOD'] === 'POST';
+        if ($wantsJson) {
+            header('Content-Type: application/json; charset=UTF-8');
+            http_response_code($success ? 200 : 400);
+            echo json_encode(['success' => $success, 'message' => $message], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            exit;
+        }
+        $_SESSION[$success ? 'flash_success' : 'flash_error'] = $message;
         header('Location: index.php');
         exit;
     }

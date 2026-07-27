@@ -18,8 +18,15 @@
       "caption": "Type"
     },
     "expense_category": { "type": "varchar", "length": 100, "nullable": true, "caption": "Category" },
-    "sku": { "type": "varchar", "length": 100, "nullable": true, "caption": "SKU" },
-    "hsn_sac": { "type": "varchar", "length": 20, "nullable": true, "caption": "HSN/SAC" },
+    "sku": { "type": "varchar", "length": 100, "nullable": true, "caption": "GL Code" },
+    "hsn_sac": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "hsn_sac",
+      "option_text": "hsn_sac_code,description",
+      "nullable": true,
+      "caption": "HSN/SAC"
+    },
     "unit": { "type": "varchar", "length": 50, "nullable": true, "caption": "Unit" },
     "description": { "type": "text", "nullable": true, "caption": "Description" },
     "status": {

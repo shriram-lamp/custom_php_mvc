@@ -224,8 +224,6 @@ class AccountVoucherIntegration
             $details['account_id'] = $ledgerId;
         }
         $details['name'] = self::guessLabel($schema, $row);
-        $fallback = $details['account_id'] ?: self::ensureSystemAccount($db, $orgId, 'SYS-AP', 'Accounts Payable', 'Liability', 'LIB');
-        $details['fallback_account_id'] = $fallback;
         return $details;
     }
 
@@ -264,6 +262,23 @@ class AccountVoucherIntegration
             return;
         }
         $taxLines = class_exists('TaxEngine') ? TaxEngine::fetchLines($schema, $rowId) : [];
+
+        // If the DB has no detail tax lines but the record carries a tax_total, synthesise
+        // a single consolidated tax line so the GST amount is never silently merged into income.
+        if (empty($taxLines)) {
+            $taxTotalField = $schema['tax_integration']['tax_total_field'] ?? null;
+            $taxTotal      = $taxTotalField ? (float)($record[$taxTotalField] ?? 0) : 0.0;
+            if ($taxTotal > 0.0) {
+                $taxLines = [[
+                    'tax_amount'    => $taxTotal,
+                    'tax_type'      => 'excluded',
+                    'tax_rate_id'   => 0,
+                    'tax_master_id' => 0,
+                    'tax_percent'   => '',
+                ]];
+            }
+        }
+
         $lines = self::buildJournalLines($db, $schema, $record, $config, $partyDetails, $grandTotal, $taxLines, $orgId);
         if (count($lines) < 2) {
             return;
@@ -316,6 +331,12 @@ class AccountVoucherIntegration
         array $taxLines,
         int $orgId
     ): array {
+        $taxConfig = $schema['tax_integration'] ?? [];
+        $voucherTypeKey = strtolower($config['voucher_type'] ?? '');
+        // income/sales/invoice/receipt = money coming in → debit party (AR), credit income
+        // expense/purchase/payment      = money going out → credit party (AP), debit expense
+        $isIncomeLike = in_array($voucherTypeKey, ['income', 'sales', 'receipt', 'invoice', 'credit_note', 'debit_note'], true);
+
         if (!empty($config['payment_settlement'])) {
             return self::buildPaymentSettlementLines(
                 $db,
@@ -324,11 +345,12 @@ class AccountVoucherIntegration
                 $config,
                 $partyDetails,
                 $grandTotal,
-                $orgId
+                $orgId,
+                $isIncomeLike
             );
         }
+
         $lines = [];
-        $taxConfig = $schema['tax_integration'] ?? [];
         $baseField = $config['base_amount_field'] ?? ($taxConfig['taxable_field'] ?? 'amount');
         $baseAmount = self::roundAmount((float)($record[$baseField] ?? 0));
         $preparedTaxes = [];
@@ -354,55 +376,47 @@ class AccountVoucherIntegration
             $baseAmount = max(0.0, $grandTotal - $taxEffect);
         }
 
-        $expenseAccountId = self::resolveExpenseAccountId($db, $schema, $record, $config, $orgId);
-        if ($expenseAccountId) {
-            $lines[] = [
-                'account_id' => $expenseAccountId,
-                'party_id' => null,
-                'debit_amount' => $baseAmount,
-                'credit_amount' => 0.0,
-                'narration' => 'Base amount',
-            ];
+        $incomeExpenseAccountId = self::resolveIncomeExpenseAccountId($db, $schema, $record, $config, $orgId, $isIncomeLike);
+        if ($incomeExpenseAccountId) {
+            $lines[] = $isIncomeLike
+                ? ['account_id' => $incomeExpenseAccountId, 'party_id' => null, 'debit_amount' => 0.0,         'credit_amount' => $baseAmount, 'narration' => 'Income']
+                : ['account_id' => $incomeExpenseAccountId, 'party_id' => null, 'debit_amount' => $baseAmount, 'credit_amount' => 0.0,         'narration' => 'Expense'];
         }
 
         foreach ($preparedTaxes as $taxEntry) {
-            $taxLine = $taxEntry['data'];
+            $taxLine   = $taxEntry['data'];
             $taxAmount = $taxEntry['amount'];
-            $taxType = $taxEntry['type'];
-            $taxAccountId = self::resolveTaxAccountId($db, $orgId, $taxLine);
+            $taxType   = $taxEntry['type'];
+            $taxAccountId = self::resolveTaxAccountId($db, $orgId, $taxLine, $isIncomeLike);
+            $label = ($taxType === 'deduction' ? 'Tax Deduction ' : 'Tax ') . ($taxLine['tax_percent'] ?? '');
             if ($taxType === 'deduction') {
-                $lines[] = [
-                    'account_id' => $taxAccountId,
-                    'party_id' => null,
-                    'debit_amount' => 0.0,
-                    'credit_amount' => $taxAmount,
-                    'narration' => 'Tax Deduction ' . ($taxLine['tax_percent'] ?? ''),
-                ];
+                // deductions (TDS) reduce net amount; still a receivable-style DR for any income-like
+                // voucher (including debit_note — TDS deducted by the company is our credit to claim).
+                $lines[] = $isIncomeLike
+                    ? ['account_id' => $taxAccountId, 'party_id' => null, 'debit_amount' => $taxAmount, 'credit_amount' => 0.0,         'narration' => $label]
+                    : ['account_id' => $taxAccountId, 'party_id' => null, 'debit_amount' => 0.0,         'credit_amount' => $taxAmount, 'narration' => $label];
             } else {
-                $lines[] = [
-                    'account_id' => $taxAccountId,
-                    'party_id' => null,
-                    'debit_amount' => $taxAmount,
-                    'credit_amount' => 0.0,
-                    'narration' => 'Tax ' . ($taxLine['tax_percent'] ?? ''),
-                ];
+                // output tax (income) → CR liability; input tax (expense) → DR asset
+                $lines[] = $isIncomeLike
+                    ? ['account_id' => $taxAccountId, 'party_id' => null, 'debit_amount' => 0.0,         'credit_amount' => $taxAmount, 'narration' => $label]
+                    : ['account_id' => $taxAccountId, 'party_id' => null, 'debit_amount' => $taxAmount, 'credit_amount' => 0.0,         'narration' => $label];
             }
         }
 
-        $creditAccountId = $partyDetails['account_id'] ?? $partyDetails['fallback_account_id'];
-        if ($creditAccountId) {
-            $lines[] = [
-                'account_id' => $creditAccountId,
-                'party_id' => $partyDetails['id'],
-                'debit_amount' => 0.0,
-                'credit_amount' => self::roundAmount($grandTotal),
-                'narration' => $partyDetails['name'] ?: 'Party',
-            ];
+        // income: DR party (receivable / customer owes us)
+        // expense: CR party (payable / we owe them)
+        $partyAccountId = $partyDetails['account_id'] ?? (
+            $isIncomeLike
+                ? self::ensureSystemAccount($db, $orgId, 'SYS-AR', 'Accounts Receivable', 'Asset', 'AST')
+                : self::ensureSystemAccount($db, $orgId, 'SYS-AP', 'Accounts Payable', 'Liability', 'LIB')
+        );
+        if ($partyAccountId) {
+            $lines[] = $isIncomeLike
+                ? ['account_id' => $partyAccountId, 'party_id' => $partyDetails['id'], 'debit_amount' => self::roundAmount($grandTotal), 'credit_amount' => 0.0,                           'narration' => $partyDetails['name'] ?: 'Party']
+                : ['account_id' => $partyAccountId, 'party_id' => $partyDetails['id'], 'debit_amount' => 0.0,                            'credit_amount' => self::roundAmount($grandTotal), 'narration' => $partyDetails['name'] ?: 'Party'];
         }
 
-        return array_values(array_filter($lines, function ($line) {
-            return !empty($line['account_id']);
-        }));
+        return array_values(array_filter($lines, static fn($l) => !empty($l['account_id'])));
     }
 
     private static function buildPaymentSettlementLines(
@@ -412,38 +426,73 @@ class AccountVoucherIntegration
         array $config,
         array $partyDetails,
         float $grandTotal,
-        int $orgId
+        int $orgId,
+        bool $isIncomeLike = false
     ): array {
-        $amount = self::roundAmount($grandTotal);
-        if ($amount <= 0) {
+        $settlementConfig = $config['payment_settlement'] ?? [];
+        // The party is always settled for the full voucher amount (e.g. amount_field on receipts is
+        // the gross bill value). A separate "cash_field" (e.g. net_amount, computed by the tax widget
+        // from a selected TDS rate) tells us how much of that actually moved through the bank — the
+        // shortfall is TDS deducted by the counterparty, which needs its own line to stay balanced.
+        $partyTotal = self::roundAmount($grandTotal);
+        if ($partyTotal <= 0) {
             return [];
         }
-        $partyAccountId = $partyDetails['account_id'] ?? $partyDetails['fallback_account_id'];
+        $cashField = $settlementConfig['cash_field'] ?? null;
+        $cashAmount = ($cashField !== null && ($record[$cashField] ?? null) !== null)
+            ? self::roundAmount((float)$record[$cashField])
+            : $partyTotal;
+        $tdsAmount = self::roundAmount(max(0.0, $partyTotal - $cashAmount));
+
+        // Resolve party account; fall back to AR for income (receipt), AP for expense (payment)
+        $partyAccountId = $partyDetails['account_id'] ?? (
+            $isIncomeLike
+                ? self::ensureSystemAccount($db, $orgId, 'SYS-AR', 'Accounts Receivable', 'Asset', 'AST')
+                : self::ensureSystemAccount($db, $orgId, 'SYS-AP', 'Accounts Payable', 'Liability', 'LIB')
+        );
         if (!$partyAccountId) {
             return [];
         }
-        $bankAccountId = self::resolveSettlementBankAccount($db, $record, $config['payment_settlement'] ?? [], $orgId);
-        if (!$bankAccountId) {
-            $bankAccountId = self::ensureSystemAccount($db, $orgId, 'SYS-BANK', 'Bank Settlement', 'Asset', 'AST');
+        $bankAccountId = null;
+        if ($cashAmount > 0) {
+            $bankAccountId = self::resolveSettlementBankAccount($db, $record, $settlementConfig, $orgId);
+            if (!$bankAccountId) {
+                $bankAccountId = self::ensureSystemAccount($db, $orgId, 'SYS-BANK', 'Bank / Cash Settlement', 'Asset', 'AST');
+            }
         }
-        $partyBalance = strtolower($config['party_balance'] ?? 'credit');
-        $partyDebit = $partyBalance === 'debit';
-        return [
+        // party_balance controls which side the party sits on:
+        //   "debit"  → party DR, bank CR  (outgoing payment to vendor: DR AP, CR Bank)
+        //   "credit" → party CR, bank DR  (incoming receipt from customer: DR Bank, CR AR)
+        $partyDebit = strtolower($config['party_balance'] ?? 'credit') === 'debit';
+        $lines = [
             [
                 'account_id' => $partyAccountId,
-                'party_id' => $partyDetails['id'],
-                'debit_amount' => $partyDebit ? $amount : 0.0,
-                'credit_amount' => $partyDebit ? 0.0 : $amount,
+                'party_id'   => $partyDetails['id'],
+                'debit_amount'  => $partyDebit ? $partyTotal : 0.0,
+                'credit_amount' => $partyDebit ? 0.0 : $partyTotal,
                 'narration' => $partyDetails['name'] ?: 'Party',
             ],
-            [
-                'account_id' => $bankAccountId,
-                'party_id' => null,
-                'debit_amount' => $partyDebit ? 0.0 : $amount,
-                'credit_amount' => $partyDebit ? $amount : 0.0,
-                'narration' => 'Bank Settlement',
-            ],
         ];
+        if ($cashAmount > 0 && $bankAccountId) {
+            $lines[] = [
+                'account_id' => $bankAccountId,
+                'party_id'   => null,
+                'debit_amount'  => $partyDebit ? 0.0 : $cashAmount,
+                'credit_amount' => $partyDebit ? $cashAmount : 0.0,
+                'narration' => 'Bank / Cash',
+            ];
+        }
+        if ($tdsAmount > 0) {
+            $tdsAccountId = self::ensureSystemAccount($db, $orgId, 'SYS-TDSR', 'TDS Receivable', 'Asset', 'AST');
+            $lines[] = [
+                'account_id' => $tdsAccountId,
+                'party_id'   => null,
+                'debit_amount'  => $partyDebit ? 0.0 : $tdsAmount,
+                'credit_amount' => $partyDebit ? $tdsAmount : 0.0,
+                'narration' => 'TDS Deducted',
+            ];
+        }
+        return array_values(array_filter($lines, static fn($l) => !empty($l['account_id'])));
     }
 
     private static function resolveSettlementBankAccount(PDO $db, array $record, array $config, int $orgId): ?int
@@ -507,8 +556,14 @@ class AccountVoucherIntegration
         return null;
     }
 
-    private static function resolveTaxAccountId(PDO $db, int $orgId, array $taxLine): int
+    private static function resolveTaxAccountId(PDO $db, int $orgId, array $taxLine, bool $isIncomeLike = false): int
     {
+        // For income/sales vouchers: GST collected is OUTPUT tax → Liability
+        // For expense/purchase vouchers: GST paid is INPUT tax → Asset
+        $taxAccountType  = $isIncomeLike ? 'Liability' : 'Asset';
+        $taxGroupCode    = $isIncomeLike ? 'LIB'       : 'AST';
+        $taxAccountLabel = $isIncomeLike ? 'Output Tax' : 'Input Tax';
+
         $taxRateId = (int)($taxLine['tax_rate_id'] ?? 0);
         if ($taxRateId > 0 && self::tableHasColumn($db, 'tax_rate_master', 'account_id')) {
             $stmt = $db->prepare(
@@ -523,12 +578,12 @@ class AccountVoucherIntegration
             if ($accountId > 0) {
                 return $accountId;
             }
-            $taxName = trim((string)($row['tax_name'] ?? ''));
+            $taxName   = trim((string)($row['tax_name']   ?? ''));
             $rateLabel = trim((string)($row['rate_label'] ?? ''));
-            $accountNameParts = array_filter([$taxName, $rateLabel]);
-            $accountName = $accountNameParts ? implode(' - ', $accountNameParts) : 'Tax Rate ' . $taxRateId;
-            $code = 'TAX-' . str_pad((string)$taxRateId, 4, '0', STR_PAD_LEFT);
-            $accountId = self::ensureSystemAccount($db, $orgId, $code, $accountName, 'Tax', 'TAX');
+            $parts       = array_filter([$taxName, $rateLabel]);
+            $accountName = $parts ? implode(' - ', $parts) : 'Tax Rate ' . $taxRateId;
+            $code      = 'TAX-' . str_pad((string)$taxRateId, 4, '0', STR_PAD_LEFT);
+            $accountId = self::ensureSystemAccount($db, $orgId, $code, $accountName, $taxAccountType, $taxGroupCode);
             $update = $db->prepare('UPDATE tax_rate_master SET account_id = :account WHERE id = :id');
             $update->execute(['account' => $accountId, 'id' => $taxRateId]);
             return $accountId;
@@ -547,27 +602,37 @@ class AccountVoucherIntegration
                 $db,
                 $orgId,
                 'TAX-' . ($row['tax_code'] ?? $taxMasterId),
-                'Input Tax - ' . ($row['tax_name'] ?? $taxMasterId),
-                'Asset',
-                'AST'
+                $taxAccountLabel . ' - ' . ($row['tax_name'] ?? $taxMasterId),
+                $taxAccountType,
+                $taxGroupCode
             );
         }
-        return self::ensureSystemAccount($db, $orgId, 'SYS-TAX', 'Input Tax Control', 'Asset', 'AST');
+
+        // Fallback system account: output (liability) for income, input (asset) for expense
+        $sysCode = $isIncomeLike ? 'SYS-OTAX' : 'SYS-ITAX';
+        $sysName = $isIncomeLike ? 'Output Tax Payable' : 'Input Tax Recoverable';
+        return self::ensureSystemAccount($db, $orgId, $sysCode, $sysName, $taxAccountType, $taxGroupCode);
     }
 
-    private static function resolveExpenseAccountId(PDO $db, array $schema, array $record, array $config, int $orgId): ?int
-    {
-        $candidates = [];
-        if (!empty($config['expense_account_field'])) {
-            $candidates[] = $config['expense_account_field'];
+    private static function resolveIncomeExpenseAccountId(
+        PDO $db, array $schema, array $record, array $config, int $orgId, bool $isIncomeLike
+    ): ?int {
+        // 1. Explicit override field in voucher config
+        $explicitField = $isIncomeLike
+            ? ($config['income_account_field'] ?? $config['expense_account_field'] ?? null)
+            : ($config['expense_account_field'] ?? null);
+        if ($explicitField && !empty($record[$explicitField])) {
+            return (int)$record[$explicitField];
         }
-        $candidates[] = 'expense_account_id';
-        $candidates[] = 'account_id';
-        foreach ($candidates as $field) {
-            if ($field && !empty($record[$field])) {
+
+        // 2. Direct account_id columns on the record
+        foreach (['expense_account_id', 'income_account_id', 'account_id'] as $field) {
+            if (!empty($record[$field])) {
                 return (int)$record[$field];
             }
         }
+
+        // 3. Relation fields whose name contains 'head' or 'account' → look up linked account_id
         foreach ($schema['fields'] ?? [] as $field => $props) {
             if (empty($props['relation']) || empty($props['model'])) {
                 continue;
@@ -584,9 +649,14 @@ class AccountVoucherIntegration
                 return $related;
             }
         }
+
+        // 4. Fallback: auto-create a system Income or Expense account for this module
         $caption = $schema['caption'] ?? ucfirst($schema['module'] ?? 'Module');
-        $code = strtoupper(substr(preg_replace('/[^a-z0-9]/i', '', $schema['module'] ?? 'MOD'), 0, 4)) . '-EXP';
-        return self::ensureSystemAccount($db, $orgId, $code, $caption . ' Expense', 'Expense', 'EXP');
+        $prefix  = strtoupper(substr(preg_replace('/[^a-z0-9]/i', '', $schema['module'] ?? 'MOD'), 0, 4));
+        if ($isIncomeLike) {
+            return self::ensureSystemAccount($db, $orgId, $prefix . '-INC', $caption . ' Income', 'Income', 'INC');
+        }
+        return self::ensureSystemAccount($db, $orgId, $prefix . '-EXP', $caption . ' Expense', 'Expense', 'EXP');
     }
 
     private static function fetchRelatedAccountId(PDO $db, string $model, int $id): ?int

@@ -68,4 +68,28 @@ class JournalRepository extends BaseRepository
         ]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
+
+    public function updateCore(int $journalId, array $data): void
+    {
+        $stmt = $this->db->prepare('UPDATE journals SET voucher_date = :voucher_date, narration = :narration, total_debit = :total_debit, total_credit = :total_credit WHERE id = :id');
+        $stmt->execute([
+            'voucher_date' => $data['voucher_date'],
+            'narration' => $data['narration'] ?? null,
+            'total_debit' => $data['total_debit'],
+            'total_credit' => $data['total_credit'],
+            'id' => $journalId,
+        ]);
+    }
+
+    public function deleteLines(int $journalId): void
+    {
+        $stmt = $this->db->prepare('DELETE FROM journal_lines WHERE journal_id = :journal_id');
+        $stmt->execute(['journal_id' => $journalId]);
+    }
+
+    public function delete(int $journalId): void
+    {
+        $stmt = $this->db->prepare('DELETE FROM journals WHERE id = :id');
+        $stmt->execute(['id' => $journalId]);
+    }
 }

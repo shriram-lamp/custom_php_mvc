@@ -1,7 +1,7 @@
 {
   "module": "commission",
   "table": "commission",
-  "caption": "Bills (Commission) Receivable",
+  "caption": "Bills Receivable",
   "list": "dynamic",
   "fields": {
     "id": { "type": "int", "auto_increment": true, "primary": true, "caption": "Bill ID", "form": false, "list": false },
@@ -25,6 +25,13 @@
           { "field": "company_address", "label": "Address" }
         ]
       }
+    },
+    "receivable_head_id": {
+      "type": "int",
+      "relation": "belongsTo",
+      "model": "receivable_heads",
+      "option_text": "head_name",
+      "caption": "Receivables Head"
     },
     "bill_no": { "type": "varchar", "length": 100, "caption": "Bill # / Invoice #" },
     "description": { "type": "text", "nullable": true, "caption": "Description" },
@@ -101,6 +108,7 @@
   "required": [
     "org_id",
     "company_id",
+    "receivable_head_id",
     "bill_no",
     "entry_date",
     "bill_date",
@@ -113,14 +121,25 @@
     "taxable_field": "base_amount",
     "total_field": "net_receivable",
     "tax_total_field": "tax_total",
+    "source_field": "receivable_head_id",
+    "party_field": "company_id",
     "after_field": "base_amount",
     "scale": 2,
+    "summary_scale": 0,
     "percent_scale": 4,
+    "summary_rows": [
+      { "key": "base", "label": "Taxable Amount" },
+      { "key": "excluded", "label": "Total Tax (Excluded)" },
+      { "key": "included", "label": "Total Tax (Included)" },
+      { "key": "amount", "label": "Amount (Grand Total)" },
+      { "key": "deduction", "label": "Total Tax (Deductions)" },
+      { "key": "net", "label": "Net Receivable" }
+    ],
     "default_rates": []
   },
   "accounts_integration": true,
   "accounts_integration_voucher": {
-    "voucher_type": "commission",
+    "voucher_type": "income",
     "date_field": "bill_date",
     "amount_field": "net_receivable",
     "party_model": "companies",

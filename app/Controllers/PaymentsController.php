@@ -7,9 +7,9 @@ class PaymentsController extends AutoCrudController
 {
     private PDO $db;
 
-    public function __construct()
+    public function __construct(string $model = 'Payments')
     {
-        parent::__construct('Payments');
+        parent::__construct($model);
         $this->db = Database::getInstance()->getConnection();
     }
 
@@ -27,6 +27,8 @@ class PaymentsController extends AutoCrudController
         try {
             if ($context === 'commission_receivable') {
                 $options = $this->commissionBillOptions($selectedId, $direction);
+            } elseif ($context === 'bills_multi_company') {
+                $options = $this->billsMultiCompanyOptions($selectedId, $direction);
             } else {
                 $options = $this->vendorBillOptions($selectedId, $direction);
             }
@@ -50,6 +52,7 @@ class PaymentsController extends AutoCrudController
         }
         $prefill = $this->resolvePrefillData();
         $form = FormBuilder::build($this->schema, $prefill);
+        $form .= $this->extraFormScript();
         if ($this->shouldUseModalForms() && $this->isModalRequest()) {
             echo $form;
             return;
@@ -100,6 +103,16 @@ class PaymentsController extends AutoCrudController
         }
         if (!empty($_GET['amount']) && empty($data['amount'])) {
             $data['amount'] = number_format((float) $_GET['amount'], 2, '.', '');
+        }
+        $commissionId = (int) ($_GET['commission_id'] ?? 0);
+        if ($commissionId > 0 && !array_key_exists('commission_id', $data)) {
+            $data['commission_id']  = $commissionId;
+            $data['receipt_source'] = 'bills_receivable';
+        }
+        $debitNoteId = (int) ($_GET['debit_note_id'] ?? 0);
+        if ($debitNoteId > 0 && !array_key_exists('debit_note_id', $data)) {
+            $data['debit_note_id']  = $debitNoteId;
+            $data['receipt_source'] = 'reimbursement';
         }
         if (!isset($data['payment_type'])) {
             $defaultMeta = $this->paymentSourceMetaFor('bills');
@@ -169,7 +182,51 @@ class PaymentsController extends AutoCrudController
         }, $rows);
     }
 
-    private function commissionBillOptions(int $selectedId = 0, string $direction = ''): array
+    protected function billsMultiCompanyOptions(int $selectedId = 0, string $direction = ''): array
+    {
+        $orgId = $this->currentOrgId();
+        if ($orgId <= 0) {
+            return [];
+        }
+
+        $params = ['org_id' => $orgId];
+        $selectedClause = '';
+        if ($selectedId > 0) {
+            $selectedClause = ' OR b.id = :selected_id';
+            $params['selected_id'] = $selectedId;
+        }
+
+                $sql = 'SELECT b.id, b.bill_no, b.net_payable, b.payment_status, v.vendor_name
+                FROM bills_multi_company b
+                LEFT JOIN vendors v ON v.id = b.vendor_id
+                WHERE b.org_id = :org_id
+                  AND (b.is_deleted = 0 OR b.is_deleted IS NULL)
+                  AND (b.status = 1 OR b.status IS NULL)
+                  AND (
+                        b.payment_status IN (\'pending\', \'partial\', \'overdue\')
+                        ' . $selectedClause . '
+                  )
+                ORDER BY b.id DESC
+                LIMIT 50';
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+
+        return array_map(function (array $row): array {
+            return [
+                'value' => (int) $row['id'],
+                'label' => $this->formatDocumentLabel(
+                    (string) ($row['bill_no'] ?? ''),
+                    (string) ($row['vendor_name'] ?? ''),
+                    (float) ($row['net_payable'] ?? 0),
+                    (string) ($row['payment_status'] ?? '')
+                ),
+            ];
+        }, $rows);
+    }
+
+    protected function commissionBillOptions(int $selectedId = 0, string $direction = ''): array
     {
         $orgId = $this->currentOrgId();
         if ($orgId <= 0) {
@@ -229,7 +286,7 @@ class PaymentsController extends AutoCrudController
         return implode(' • ', $parts);
     }
 
-    private function renderJson(array $payload, int $status = 200): void
+    protected function renderJson(array $payload, int $status = 200): void
     {
         http_response_code($status);
         header('Content-Type: application/json');
@@ -239,7 +296,7 @@ class PaymentsController extends AutoCrudController
 
     private function fetchPayableRecord(string $table, int $id, array $meta): ?array
     {
-        $allowedTables = ['bills', 'debit_notes'];
+        $allowedTables = ['bills', 'bills_multi_company', 'debit_notes'];
         if (!in_array($table, $allowedTables, true)) {
             return null;
         }

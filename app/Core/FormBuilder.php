@@ -71,6 +71,11 @@ class FormBuilder
         $taxableFieldId = null;
         $grandTotalFieldId = null;
         $taxTotalFieldId = null;
+        $taxSourceFieldName = $taxConfig['source_field'] ?? 'purchase_head';
+        $taxSourceFieldId = null;
+        $taxPartyFieldName = $taxConfig['party_field'] ?? null;
+        $taxPartyFieldId = null;
+        $taxDefaultsUrl = '';
         if ($taxConfig) {
             if ($taxableFieldName && isset($fields[$taxableFieldName]) && !self::shouldSkipField($taxableFieldName, $fields[$taxableFieldName])) {
                 $taxableFieldId = self::makeFieldId($formId, $taxableFieldName);
@@ -81,6 +86,41 @@ class FormBuilder
             if ($taxTotalFieldName && isset($fields[$taxTotalFieldName]) && !self::shouldSkipField($taxTotalFieldName, $fields[$taxTotalFieldName])) {
                 $taxTotalFieldId = self::makeFieldId($formId, $taxTotalFieldName);
             }
+            if ($taxSourceFieldName && isset($fields[$taxSourceFieldName]) && !self::shouldSkipField($taxSourceFieldName, $fields[$taxSourceFieldName])) {
+                $taxSourceFieldId = self::makeFieldId($formId, $taxSourceFieldName);
+            } else {
+                foreach ($fields as $candidateName => $candidateProps) {
+                    if (self::shouldSkipField($candidateName, $candidateProps)) {
+                        continue;
+                    }
+                    if (strtolower($candidateProps['relation'] ?? '') !== 'belongsto') {
+                        continue;
+                    }
+                    $candidateModel = strtolower((string) ($candidateProps['model'] ?? ''));
+                    if (!in_array($candidateModel, ['master_items', 'receivable_heads'], true)) {
+                        continue;
+                    }
+                    $taxSourceFieldName = $candidateName;
+                    $taxSourceFieldId = self::makeFieldId($formId, $candidateName);
+                    break;
+                }
+            }
+            if ($taxPartyFieldName && isset($fields[$taxPartyFieldName]) && !self::shouldSkipField($taxPartyFieldName, $fields[$taxPartyFieldName])) {
+                $taxPartyFieldId = self::makeFieldId($formId, $taxPartyFieldName);
+            } else {
+                $voucherPartyField = (string) ($schema['accounts_integration_voucher']['party_field'] ?? '');
+                if ($voucherPartyField !== '' && isset($fields[$voucherPartyField]) && !self::shouldSkipField($voucherPartyField, $fields[$voucherPartyField])) {
+                    $taxPartyFieldName = $voucherPartyField;
+                    $taxPartyFieldId = self::makeFieldId($formId, $voucherPartyField);
+                } elseif (isset($fields['vendor_id']) && !self::shouldSkipField('vendor_id', $fields['vendor_id'])) {
+                    $taxPartyFieldName = 'vendor_id';
+                    $taxPartyFieldId = self::makeFieldId($formId, 'vendor_id');
+                } elseif (isset($fields['company_id']) && !self::shouldSkipField('company_id', $fields['company_id'])) {
+                    $taxPartyFieldName = 'company_id';
+                    $taxPartyFieldId = self::makeFieldId($formId, 'company_id');
+                }
+            }
+            $taxDefaultsUrl = '?model=' . $modelEsc . '&action=taxDefaults';
         }
         $hasAutofillFields = false;
         foreach ($fields as $name => $props) {
@@ -88,7 +128,7 @@ class FormBuilder
                 continue;
             }
 
-            if ($name === 'org_id') {
+            if ($name === 'org_id' && strtolower($props['relation'] ?? '') !== 'hasmany' && empty($props['multiple'])) {
                 $orgValue = array_key_exists($name, $data)
                     ? $data[$name]
                     : self::resolveDefaultValue($name, $props);
@@ -165,6 +205,11 @@ class FormBuilder
                     'taxableFieldId' => $taxableFieldId,
                     'totalFieldId' => $grandTotalFieldId,
                     'taxFieldId' => $taxTotalFieldId,
+                    'taxSourceFieldId' => $taxSourceFieldId,
+                    'taxSourceFieldName' => $taxSourceFieldName,
+                    'taxPartyFieldId' => $taxPartyFieldId,
+                    'taxPartyFieldName' => $taxPartyFieldName,
+                    'taxDefaultsUrl' => $taxDefaultsUrl,
                 ]);
                 if ($blockHtml !== '') {
                     $html .= $blockHtml;
@@ -183,6 +228,11 @@ class FormBuilder
                 'taxableFieldId' => $taxableFieldId,
                 'totalFieldId' => $grandTotalFieldId,
                 'taxFieldId' => $taxTotalFieldId,
+                'taxSourceFieldId' => $taxSourceFieldId,
+                'taxSourceFieldName' => $taxSourceFieldName,
+                'taxPartyFieldId' => $taxPartyFieldId,
+                'taxPartyFieldName' => $taxPartyFieldName,
+                'taxDefaultsUrl' => $taxDefaultsUrl,
             ]);
             if ($blockHtml !== '') {
                 $html .= $blockHtml;
@@ -209,6 +259,9 @@ class FormBuilder
         }
         if ($hasAutofillFields) {
             $html .= self::buildAutofillScript($formId);
+        }
+        if (strtolower($modelParam) === 'hsn_sac') {
+            $html .= self::buildHsnSacTaxRateDependencyScript($formId);
         }
         if (!empty($detailPanelInstances)) {
             $html .= self::buildDetailPanelScript($detailPanelInstances, $detailOffcanvasId);
@@ -309,6 +362,10 @@ class FormBuilder
             return '<input type="date" class="form-control" data-provider="flatpickr" data-date-format="Y-m-d" id="' . $fieldId . '" name="' . htmlspecialchars($name, ENT_QUOTES) . '" value="' . htmlspecialchars((string) $value) . '"' . $attrString . ' placeholder="YYYY-MM-DD">';
         }
 
+        if ($inputType === 'month') {
+            return '<input type="month" class="form-control" id="' . $fieldId . '" name="' . htmlspecialchars($name, ENT_QUOTES) . '" value="' . htmlspecialchars((string) $value) . '" ' . $requiredAttr . ' placeholder="YYYY-MM">';
+        }
+
         if ($type === 'datetime' || $type === 'timestamp' || $inputType === 'datetime') {
             return '<input type="text" class="form-control" data-provider="flatpickr" data-enable-time="true" data-date-format="Y-m-d H:i" id="' . $fieldId . '" name="' . htmlspecialchars($name, ENT_QUOTES) . '" value="' . htmlspecialchars((string) $value) . '" ' . $requiredAttr . ' placeholder="YYYY-MM-DD HH:MM">';
         }
@@ -324,7 +381,17 @@ class FormBuilder
         }
 
         $placeholder = htmlspecialchars($props['placeholder'] ?? $label, ENT_QUOTES);
-        return '<input type="' . $input . '" class="form-control" id="' . $fieldId . '" name="' . htmlspecialchars($name, ENT_QUOTES) . '" value="' . htmlspecialchars((string) $value) . '" ' . $requiredAttr . ' placeholder="' . $placeholder . '">';
+        $extraAttrs = '';
+        if (!empty($props['minlength'])) {
+            $extraAttrs .= ' minlength="' . (int) $props['minlength'] . '"';
+        }
+        if (!empty($props['pattern'])) {
+            $extraAttrs .= ' pattern="' . htmlspecialchars($props['pattern'], ENT_QUOTES) . '"';
+        }
+        if (!empty($props['title'])) {
+            $extraAttrs .= ' title="' . htmlspecialchars($props['title'], ENT_QUOTES) . '"';
+        }
+        return '<input type="' . $input . '" class="form-control" id="' . $fieldId . '" name="' . htmlspecialchars($name, ENT_QUOTES) . '" value="' . htmlspecialchars((string) $value) . '" ' . $requiredAttr . $extraAttrs . ' placeholder="' . $placeholder . '">';
     }
 
     protected static function buildSelectControl(string $name, array $props, $value, string $fieldId, string $requiredAttr, string $inputType): string
@@ -389,11 +456,12 @@ class FormBuilder
     protected static function buildCheckboxGroup(string $name, array $props, $value, string $fieldId, string $requiredAttr, ?array $optionsOverride = null): string
     {
         $options = $optionsOverride ?? self::getOptionsFromProps($props);
+        $groupId = htmlspecialchars($fieldId . '_group', ENT_QUOTES);
         if (empty($options)) {
-            return '';
+            return '<div class="d-flex flex-wrap gap-3" id="' . $groupId . '"></div>';
         }
         $selected = array_map('strval', self::toArrayValue($value));
-        $html = '<div class="d-flex flex-wrap gap-3">';
+        $html = '<div class="d-flex flex-wrap gap-3" id="' . $groupId . '">';
         $index = 0;
         foreach ($options as $optionValue => $optionLabel) {
             $currentId = $fieldId . '_' . $index++;
@@ -483,7 +551,8 @@ class FormBuilder
         if ($valueColumn === '' || !preg_match('/^[a-zA-Z0-9_]+$/', $valueColumn) || !self::relationHasColumn($table, $valueColumn)) {
             $valueColumn = 'id';
         }
-        $cacheKey = strtolower($table) . '|' . strtolower($valueColumn) . '|' . strtolower($optionTextRaw);
+        $activeOrgId = self::resolveActiveOrgId();
+        $cacheKey = strtolower($table) . '|' . strtolower($valueColumn) . '|' . strtolower($optionTextRaw) . '|' . ($activeOrgId ?? '0');
         if (isset($cache[$cacheKey])) {
             return $cache[$cacheKey];
         }
@@ -502,9 +571,8 @@ class FormBuilder
             $conditions[] = '(status = 1 OR status IS NULL)';
         }
         if (self::relationHasColumn($table, 'org_id')) {
-            $activeOrgId = self::resolveActiveOrgId();
             if ($activeOrgId !== null) {
-                $conditions[] = '`org_id` = :__relationOrgId';
+                $conditions[] = '(`org_id` = :__relationOrgId OR `org_id` IS NULL OR `org_id` = 0)';
                 $params['__relationOrgId'] = $activeOrgId;
             }
         }
@@ -832,6 +900,10 @@ class FormBuilder
         const day = String(date.getUTCDate()).padStart(2, '0');
         return year + '-' + month + '-' + day;
     };
+    const todayUtc = () => {
+        const now = new Date();
+        return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    };
     const escapeName = (name) => name.replace(/"/g, '\\"');
     targets.forEach((target) => {
         const sourceName = target.getAttribute('data-autofill-from');
@@ -840,11 +912,13 @@ class FormBuilder
         }
         const offset = parseInt(target.getAttribute('data-autofill-offset') || '0', 10);
         const source = form.querySelector('[name="' + escapeName(sourceName) + '"]');
-        if (!source) {
+        if (!source && sourceName !== 'created') {
             return;
         }
         const applyValue = () => {
-            const sourceDate = parseDate(source.value);
+            const sourceDate = source
+                ? parseDate(source.value)
+                : (sourceName === 'created' ? todayUtc() : null);
             if (!sourceDate) {
                 return;
             }
@@ -863,8 +937,10 @@ class FormBuilder
             }
             applyValue();
         };
-        source.addEventListener('change', syncHandler);
-        source.addEventListener('input', syncHandler);
+        if (source) {
+            source.addEventListener('change', syncHandler);
+            source.addEventListener('input', syncHandler);
+        }
         target.addEventListener('input', () => {
             if (target.value === '') {
                 delete target.dataset.userModified;
@@ -873,6 +949,146 @@ class FormBuilder
             target.dataset.userModified = '1';
         });
     });
+})();
+</script>
+HTML;
+    }
+
+    protected static function buildHsnSacTaxRateDependencyScript(string $formId): string
+    {
+        $optionsUrl = '?model=hsn_sac&action=relationOptions&field=tax_rate_ids&filter_column=tax_master_id';
+        $formIdJs = json_encode($formId, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $formIdPrefixJs = json_encode($formId . '_', JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $optionsUrlJs = json_encode($optionsUrl, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return <<<HTML
+<script>
+(function() {
+    const form = document.getElementById($formIdJs);
+    const idPrefix = $formIdPrefixJs;
+    if (!form || form.dataset.hsnTaxRateFilterReady === '1') {
+        return;
+    }
+    form.dataset.hsnTaxRateFilterReady = '1';
+
+    const escapeHtml = (value) => String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
+    function getSelectedValues(fieldName) {
+        const selected = [];
+        form.querySelectorAll('input[name="' + fieldName + '[]"]:checked').forEach(function(input) {
+            if (input.value !== '') {
+                selected.push(String(input.value));
+            }
+        });
+        return selected;
+    }
+
+    function getGroupContainer(fieldName) {
+        const direct = document.getElementById(idPrefix + fieldName + '_group');
+        if (direct) {
+            return direct;
+        }
+        const firstInput = form.querySelector('input[name="' + fieldName + '[]"]');
+        if (!firstInput) {
+            return null;
+        }
+        const group = firstInput.closest('.form-group');
+        if (!group) {
+            return null;
+        }
+        return group.querySelector('.d-flex.flex-wrap.gap-3');
+    }
+
+    function setInfoMessage(container, message) {
+        if (!container) {
+            return;
+        }
+        container.innerHTML = '<span class="text-muted fs-sm">' + escapeHtml(message) + '</span>';
+    }
+
+    function renderCheckboxes(container, fieldName, options, selectedValues) {
+        if (!container) {
+            return;
+        }
+        const selectedSet = new Set((selectedValues || []).map(String));
+        const html = [];
+        options.forEach(function(option, index) {
+            const value = String((option && option.value) || '');
+            const label = String((option && option.label) || value);
+            const id = idPrefix + fieldName + '_dynamic_' + index;
+            const checked = selectedSet.has(value) ? ' checked' : '';
+            html.push('<div class="form-check">'
+                + '<input class="form-check-input" type="checkbox" id="' + escapeHtml(id) + '" name="' + escapeHtml(fieldName) + '[]" value="' + escapeHtml(value) + '"' + checked + '>'
+                + '<label class="form-check-label" for="' + escapeHtml(id) + '">' + escapeHtml(label) + '</label>'
+                + '</div>');
+        });
+        container.innerHTML = html.join('');
+    }
+
+    function loadFilteredTaxRates() {
+        const masterIds = getSelectedValues('tax_master_ids');
+        const intraContainer = getGroupContainer('tax_rate_ids');
+        const interContainer = getGroupContainer('tax_rate_ids_interstate');
+        const existingIntra = getSelectedValues('tax_rate_ids');
+        const existingInter = getSelectedValues('tax_rate_ids_interstate');
+
+        if (!intraContainer || !interContainer) {
+            return;
+        }
+
+        if (!masterIds.length) {
+            setInfoMessage(intraContainer, 'Select Applicable Taxes first.');
+            setInfoMessage(interContainer, 'Select Applicable Taxes first.');
+            return;
+        }
+
+        const url = new URL($optionsUrlJs, window.location.href);
+        masterIds.forEach(function(id) {
+            url.searchParams.append('filter_values[]', id);
+        });
+
+        fetch(url.toString(), {
+            headers: {
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json'
+            }
+        })
+        .then(function(response) { return response.json(); })
+        .then(function(payload) {
+            if (payload && payload.success === false) {
+                const message = payload.message || 'Unable to load tax rates right now.';
+                setInfoMessage(intraContainer, message);
+                setInfoMessage(interContainer, message);
+                return;
+            }
+            const options = Array.isArray(payload && payload.options) ? payload.options : [];
+            if (!options.length) {
+                setInfoMessage(intraContainer, 'No tax rates found for selected taxes.');
+                setInfoMessage(interContainer, 'No tax rates found for selected taxes.');
+                return;
+            }
+            renderCheckboxes(intraContainer, 'tax_rate_ids', options, existingIntra);
+            renderCheckboxes(interContainer, 'tax_rate_ids_interstate', options, existingInter);
+        })
+        .catch(function() {
+            setInfoMessage(intraContainer, 'Unable to load tax rates right now.');
+            setInfoMessage(interContainer, 'Unable to load tax rates right now.');
+        });
+    }
+
+    form.addEventListener('change', function(event) {
+        const target = event.target;
+        if (!target || target.name !== 'tax_master_ids[]') {
+            return;
+        }
+        loadFilteredTaxRates();
+    });
+
+    loadFilteredTaxRates();
 })();
 </script>
 HTML;
@@ -1440,6 +1656,8 @@ HTML;
         $caption = $config['caption'] ?? ($childSchema['caption'] ?? ucfirst($key));
         $addLabel = $config['add_label'] ?? 'Add row';
         $emptyLabel = $config['empty_label'] ?? 'No rows added yet.';
+        $layout = strtolower((string) ($config['layout'] ?? 'cards'));
+        $tableLayout = in_array($layout, ['table', 'tabular', 'grid'], true);
         $containerIdAttr = htmlspecialchars($containerId, ENT_QUOTES);
         $fieldNameAttr = htmlspecialchars($key, ENT_QUOTES);
         $html = '<div class="col-12">';
@@ -1452,13 +1670,31 @@ HTML;
         $html .= '<div class="card-body">';
         $emptyStyle = count($rows) ? ' style="display:none;"' : '';
         $html .= '<div class="text-muted small mb-3" data-repeater-empty' . $emptyStyle . '>' . htmlspecialchars($emptyLabel) . '</div>';
-        $html .= '<div data-repeater-items>';
-        foreach ($rows as $index => $rowData) {
-            $html .= self::renderHasManyRow($key, $config, $childSchema, $fields, $rowData, $formId, (string) $index, $foreignKey, false);
+        if ($tableLayout) {
+            $html .= '<div class="table-responsive">';
+            $html .= '<table class="table table-sm align-middle mb-0">';
+            $html .= '<thead><tr>';
+            foreach ($fields as $fieldName) {
+                $props = $childSchema['fields'][$fieldName] ?? [];
+                $label = $props['caption'] ?? ucfirst(str_replace('_', ' ', $fieldName));
+                $html .= '<th>' . htmlspecialchars($label) . '</th>';
+            }
+            $html .= '<th class="text-end" style="width: 140px;">Actions</th>';
+            $html .= '</tr></thead>';
+            $html .= '<tbody data-repeater-items>';
+            foreach ($rows as $index => $rowData) {
+                $html .= self::renderHasManyRow($key, $config, $childSchema, $fields, $rowData, $formId, (string) $index, $foreignKey, false, true);
+            }
+            $html .= '</tbody></table></div>';
+        } else {
+            $html .= '<div data-repeater-items>';
+            foreach ($rows as $index => $rowData) {
+                $html .= self::renderHasManyRow($key, $config, $childSchema, $fields, $rowData, $formId, (string) $index, $foreignKey, false, false);
+            }
+            $html .= '</div>';
         }
-        $html .= '</div>';
         $html .= '<template data-repeater-template>';
-        $html .= self::renderHasManyRow($key, $config, $childSchema, $fields, [], $formId, '__INDEX__', $foreignKey, true);
+        $html .= self::renderHasManyRow($key, $config, $childSchema, $fields, [], $formId, '__INDEX__', $foreignKey, true, $tableLayout);
         $html .= '</template>';
         $html .= '<div data-repeater-deleted></div>';
         $html .= '</div></div></div>';
@@ -1491,7 +1727,7 @@ HTML;
         return $result;
     }
 
-    protected static function renderHasManyRow(string $key, array $config, array $childSchema, array $fields, array $rowData, string $formId, $index, string $foreignKey, bool $isTemplate): string
+    protected static function renderHasManyRow(string $key, array $config, array $childSchema, array $fields, array $rowData, string $formId, $index, string $foreignKey, bool $isTemplate, bool $tableLayout = false): string
     {
         $rowId = isset($rowData['id']) ? (int) $rowData['id'] : null;
         $rowLabelBase = $config['row_caption'] ?? ($config['caption'] ?? 'Row');
@@ -1500,6 +1736,36 @@ HTML;
         $rowAttrs = ' data-repeater-row';
         if (!$isTemplate && $rowId) {
             $rowAttrs .= ' data-existing-id="' . htmlspecialchars((string) $rowId, ENT_QUOTES) . '"';
+        }
+        if ($tableLayout) {
+            $html = '<tr class="nested-repeater-row"' . $rowAttrs . '>';
+            foreach ($fields as $fieldName) {
+                $props = $childSchema['fields'][$fieldName] ?? null;
+                if (!$props) {
+                    continue;
+                }
+                $value = array_key_exists($fieldName, $rowData) ? $rowData[$fieldName] : ($props['default'] ?? '');
+                $isRequired = in_array($fieldName, $childSchema['required'] ?? [], true);
+                $requiredAttr = $isRequired ? 'required' : '';
+                $label = $props['caption'] ?? ucfirst(str_replace('_', ' ', $fieldName));
+                $composedName = $key . '[' . $index . '][' . $fieldName . ']';
+                $fieldId = $formId . '_' . preg_replace('/[^a-z0-9_]+/i', '_', $key . '_' . $index . '_' . $fieldName);
+                $control = self::buildControl($composedName, $props, $value, $fieldId, $requiredAttr, $label);
+                if ($control === '') {
+                    $control = '<span class="text-muted">-</span>';
+                }
+                $html .= '<td><div class="form-group mb-0">' . $control . '</div></td>';
+            }
+            $html .= '<td class="text-end">';
+            if ($rowId) {
+                $html .= '<span class="badge bg-secondary-subtle text-secondary me-2">ID ' . htmlspecialchars((string) $rowId) . '</span>';
+            }
+            $html .= '<button type="button" class="btn btn-ghost-danger btn-sm" data-repeater-remove><i class="bi bi-x me-1"></i>Remove</button>';
+            if (!$isTemplate && $rowId) {
+                $html .= '<input type="hidden" name="' . htmlspecialchars($key, ENT_QUOTES) . '[' . htmlspecialchars((string) $index, ENT_QUOTES) . '][id]" value="' . htmlspecialchars((string) $rowId, ENT_QUOTES) . '">';
+            }
+            $html .= '</td></tr>';
+            return $html;
         }
         $html = '<div class="nested-repeater-row border border-dashed rounded-3 p-3 mb-3"' . $rowAttrs . '>';
         $html .= '<div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">';
@@ -1619,9 +1885,10 @@ HTML;
         if (maxRows && itemsWrap.querySelectorAll('[data-repeater-row]').length >= maxRows) {
             return;
         }
-        const wrapper = document.createElement('div');
+        const wrapperTag = itemsWrap.tagName && itemsWrap.tagName.toLowerCase() === 'tbody' ? 'tbody' : 'div';
+        const wrapper = document.createElement(wrapperTag);
         wrapper.innerHTML = template.innerHTML.replace(/__INDEX__/g, nextIndex);
-        const row = wrapper.firstElementChild;
+        const row = wrapper.querySelector('[data-repeater-row]');
         if (!row) {
             return;
         }

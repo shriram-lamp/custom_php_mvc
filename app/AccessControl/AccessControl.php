@@ -3,6 +3,16 @@
 require_once __DIR__ . '/../Core/Database.php';
 
 class AccessControl {
+    protected static array $moduleAliases = [
+        'entries'    => 'accounting',
+        'gstr'       => 'commission',
+        'tax_report' => 'commission',
+    ];
+
+    // Rights are reloaded from the DB once per request (not once per session), so edits made via
+    // the Access Rights screen take effect on a user's next page load instead of only at re-login.
+    protected static bool $sessionAccessLoadedThisRequest = false;
+
     // Example permissions array: ['model' => ['role_id' => ['create' => true, 'edit' => false, ...]]]
     protected static $accesspermissions = [
         'view' =>  [
@@ -15,11 +25,23 @@ class AccessControl {
             'update' => false,
             'delete' => false,
             'relationDetails' => true,
+            'relationOptions' => true,
+            'taxDefaults' => true,
             'voucherTypes' => true,
             'listVouchers' => true,
             'showVoucher' => true,
+            'billOptions' => true,
+            'commissionOptions' => true,
+            'commissionDetails' => true,
+            'debitNoteDetails' => true,
+            'salesReport' => true,
+            'companyLedgers' => true,
+            'vendorLedgers' => true,
             'aggregateReimbursements' => false,
+            'reimbursementForm' => false,
+            'updateAccess' => false,
             'bulkPayment' => false,
+            'b2cl' => true,
         ],
         'create' =>  [
             'index' => true,
@@ -31,13 +53,25 @@ class AccessControl {
             'update' => false,
             'delete' => false,
             'relationDetails' => true,
+            'relationOptions' => true,
+            'taxDefaults' => true,
             'voucherTypes' => true,
             'listVouchers' => true,
             'showVoucher' => true,
             'saveVoucherType' => true,
             'createVoucher' => true,
+            'billOptions' => true,
+            'commissionOptions' => true,
+            'commissionDetails' => true,
+            'debitNoteDetails' => true,
+            'salesReport' => true,
+            'companyLedgers' => true,
+            'vendorLedgers' => true,
             'aggregateReimbursements' => true,
+            'reimbursementForm' => true,
+            'updateAccess' => true,
             'bulkPayment' => true,
+            'b2cl' => true,
         ],
         'edit' =>  [
             'index' => true,
@@ -49,13 +83,25 @@ class AccessControl {
             'update' => true,
             'delete' => false,
             'relationDetails' => true,
+            'relationOptions' => true,
+            'taxDefaults' => true,
             'voucherTypes' => true,
             'listVouchers' => true,
             'showVoucher' => true,
             'saveVoucherType' => true,
             'createVoucher' => true,
+            'billOptions' => true,
+            'commissionOptions' => true,
+            'commissionDetails' => true,
+            'debitNoteDetails' => true,
+            'salesReport' => true,
+            'companyLedgers' => true,
+            'vendorLedgers' => true,
             'aggregateReimbursements' => true,
+            'reimbursementForm' => true,
+            'updateAccess' => true,
             'bulkPayment' => true,
+            'b2cl' => true,
         ],
         'delete' =>  [
             'index' => true,
@@ -67,13 +113,25 @@ class AccessControl {
             'update' => false,
             'delete' => true,
             'relationDetails' => true,
+            'relationOptions' => true,
+            'taxDefaults' => true,
             'voucherTypes' => true,
             'listVouchers' => true,
             'showVoucher' => true,
             'saveVoucherType' => false,
             'createVoucher' => false,
+            'billOptions' => true,
+            'commissionOptions' => true,
+            'commissionDetails' => true,
+            'debitNoteDetails' => true,
+            'salesReport' => true,
+            'companyLedgers' => true,
+            'vendorLedgers' => true,
             'aggregateReimbursements' => true,
+            'reimbursementForm' => true,
+            'updateAccess' => true,
             'bulkPayment' => true,
+            'b2cl' => true,
         ],
         'all' =>  [
             'index' => true,
@@ -85,19 +143,32 @@ class AccessControl {
             'update' => true,
             'delete' => true,
             'relationDetails' => true,
+            'relationOptions' => true,
+            'taxDefaults' => true,
             'voucherTypes' => true,
             'listVouchers' => true,
             'showVoucher' => true,
             'saveVoucherType' => true,
             'createVoucher' => true,
+            'billOptions' => true,
+            'commissionOptions' => true,
+            'commissionDetails' => true,
+            'debitNoteDetails' => true,
+            'salesReport' => true,
+            'companyLedgers' => true,
+            'vendorLedgers' => true,
             'aggregateReimbursements' => true,
+            'reimbursementForm' => true,
+            'updateAccess' => true,
             'bulkPayment' => true,
+            'b2cl' => true,
         ],
     ];
     
 
         // Check if user has access to a module (by module name or caption)
     public static function checkModuleAccess($module) {
+        $module = self::resolveModuleAlias((string) $module);
         if (empty($_SESSION['user'])) {
             return false;
         }
@@ -123,6 +194,7 @@ class AccessControl {
     
     // Check if the user's access level for the module allows the action
     public static function can($module, $action, $user = null) {
+        $module = self::resolveModuleAlias((string) $module);
         if ($user === null && !empty($_SESSION['user'])) {
             $user = $_SESSION['user'];
         }
@@ -139,10 +211,20 @@ class AccessControl {
 
     protected static function ensureSessionAccess(string $module): void
     {
-        if (isset($_SESSION['accessrights'][$module]) && $_SESSION['accessrights'][$module] !== '') {
+        if (self::$sessionAccessLoadedThisRequest) {
             return;
         }
         self::reloadSessionAccessRights();
+        self::$sessionAccessLoadedThisRequest = true;
+    }
+
+    protected static function resolveModuleAlias(string $module): string
+    {
+        $key = strtolower(trim($module));
+        if ($key === '') {
+            return $module;
+        }
+        return self::$moduleAliases[$key] ?? $module;
     }
 
     protected static function reloadSessionAccessRights(): void

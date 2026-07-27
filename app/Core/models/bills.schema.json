@@ -61,7 +61,7 @@
     "bill_copy": { "type": "varchar", "length": 255, "input": "file", "nullable": true, "caption": "Bill Copy" },
     "entry_date": { "type": "date", "caption": "Entry Date", "default_today": true },
     "bill_date": { "type": "date", "input": "date", "caption": "Bill Date", "default_today": true },
-    "description": { "type": "text", "caption": "Description" },
+    "description": { "type": "text", "caption": "Description", "input": "textarea" },
     "due_date": {
       "type": "date",
       "input": "date",
@@ -81,7 +81,7 @@
       "type": "int",
       "relation": "belongsTo",
       "model": "debit_notes",
-      "caption": "Reimbursement Debit Note",
+      "caption": "Reimbursement",
       "nullable": true,
       "form": false,
       "list": false

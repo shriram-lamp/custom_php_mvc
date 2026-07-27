@@ -20,6 +20,8 @@ class LedgersController extends Controller
 
         $selectedAccountId = (int)($_GET['account_id'] ?? 0);
         [$fromDate, $toDate] = $this->resolveDateRange();
+        $status = trim((string)($_GET['status'] ?? ''));
+        $message = trim((string)($_GET['message'] ?? ''));
 
         $ledger = null;
         $error = null;
@@ -53,9 +55,185 @@ class LedgersController extends Controller
             'toDate' => $toDate,
             'ledger' => $ledger,
             'ledgerError' => $error,
+            'status' => $status,
+            'message' => $message,
         ]);
 
         $this->render('layout', ['content' => $content]);
+    }
+
+    public function companyLedgers(): void
+    {
+        $this->renderPartyLedgerReport('companies', 'Company Ledgers');
+    }
+
+    public function vendorLedgers(): void
+    {
+        $this->renderPartyLedgerReport('vendors', 'Vendor Ledgers');
+    }
+
+    public function store(array $request): void
+    {
+        if (strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            http_response_code(405);
+            echo 'Method not allowed.';
+            return;
+        }
+
+        $orgId = $this->currentOrgId();
+        $accountId = (int)($request['account_id'] ?? 0);
+        [$fromDate, $toDate] = $this->resolveDateRange();
+        $search = trim((string)($request['search'] ?? ''));
+
+        if ($orgId <= 0 || $accountId <= 0) {
+            $this->redirectToLedger($accountId, $fromDate, $toDate, $search, 'error', 'Invalid organisation or account.');
+        }
+
+        $account = $this->findAccount($orgId, $accountId);
+        if (!$account) {
+            $this->redirectToLedger($accountId, $fromDate, $toDate, $search, 'error', 'Account not found or not accessible.');
+        }
+
+        $openingRaw = trim((string)($request['opening_balance'] ?? ''));
+        $openingValue = $this->parseAmount($openingRaw);
+        if ($openingValue === null) {
+            $this->redirectToLedger($accountId, $fromDate, $toDate, $search, 'error', 'Enter a valid opening balance.');
+        }
+
+        $stmt = $this->db->prepare('UPDATE accounts
+            SET opening_balance = :opening_balance
+            WHERE id = :id
+              AND (org_id = :org_id OR org_id = 0 OR org_id IS NULL)
+            LIMIT 1');
+        $stmt->execute([
+            'opening_balance' => $openingValue,
+            'id' => $accountId,
+            'org_id' => $orgId,
+        ]);
+
+        if ($stmt->rowCount() <= 0) {
+            $this->redirectToLedger($accountId, $fromDate, $toDate, $search, 'error', 'Opening balance was not updated.');
+        }
+
+        $this->redirectToLedger($accountId, $fromDate, $toDate, $search, 'success', 'Opening balance updated successfully.');
+    }
+
+    private function renderPartyLedgerReport(string $partyModule, string $title): void
+    {
+        $orgId = $this->currentOrgId();
+        [$fromDate, $toDate] = $this->resolveDateRange();
+        $selectedPartyId = (int) ($_GET['party_id'] ?? 0);
+        $parties = $this->fetchPartyAccounts($orgId, $partyModule);
+
+        $selectedParty = null;
+        $openingBalance = 0.0;
+        $entries = [];
+        $periodDebit = 0.0;
+        $periodCredit = 0.0;
+        $closingBalance = 0.0;
+
+        if ($selectedPartyId > 0) {
+            $selectedParty = $this->findPartyAccount($orgId, $partyModule, $selectedPartyId);
+            if ($selectedParty) {
+                $accountId = (int) ($selectedParty['account_id'] ?? 0);
+                if ($accountId > 0) {
+                    $openingBalance = $this->calculateOpeningBalance($orgId, $accountId, $fromDate);
+                    $entries = $this->fetchEntries($orgId, $accountId, $fromDate, $toDate);
+                    $periodDebit = array_sum(array_column($entries, 'debit_amount'));
+                    $periodCredit = array_sum(array_column($entries, 'credit_amount'));
+                    $closingBalance = $openingBalance + $periodDebit - $periodCredit;
+                }
+            }
+        }
+
+        $content = $this->renderView('ledgers/party_ledger', [
+            'title' => $title,
+            'partyModule' => $partyModule,
+            'parties' => $parties,
+            'selectedPartyId' => $selectedPartyId,
+            'selectedParty' => $selectedParty,
+            'fromDate' => $fromDate,
+            'toDate' => $toDate,
+            'openingBalance' => $openingBalance,
+            'entries' => $entries,
+            'periodDebit' => $periodDebit,
+            'periodCredit' => $periodCredit,
+            'closingBalance' => $closingBalance,
+            'orgName' => $this->resolveOrganisationName($orgId),
+        ]);
+
+        $this->render('layout', ['content' => $content]);
+    }
+
+    private function fetchPartyAccounts(int $orgId, string $partyModule): array
+    {
+        $partyTable = $partyModule === 'vendors' ? 'vendors' : 'companies';
+        $partyNameCol = $partyModule === 'vendors' ? 'vendor_name' : 'company_name';
+        $partyGstCol = $partyModule === 'vendors' ? 'vendor_gst' : 'company_gst';
+
+        $sql = 'SELECT a.id AS account_id,
+                       a.row_id AS party_id,
+                       p.`' . $partyNameCol . '` AS party_name,
+                       p.`' . $partyGstCol . '` AS gstin
+                FROM accounts a
+                LEFT JOIN `' . $partyTable . '` p ON p.id = a.row_id
+                WHERE a.module = :module
+                  AND (a.org_id = :org_id OR a.org_id = 0 OR a.org_id IS NULL)
+                  AND a.is_group = 0
+                  AND (a.status = 1 OR a.status IS NULL)
+                ORDER BY p.`' . $partyNameCol . '` ASC, a.name ASC';
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute([
+            'module' => $partyModule,
+            'org_id' => $orgId,
+        ]);
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    }
+
+    private function findPartyAccount(int $orgId, string $partyModule, int $partyId): ?array
+    {
+        if ($partyId <= 0) {
+            return null;
+        }
+        $partyTable = $partyModule === 'vendors' ? 'vendors' : 'companies';
+        $partyNameCol = $partyModule === 'vendors' ? 'vendor_name' : 'company_name';
+        $partyGstCol = $partyModule === 'vendors' ? 'vendor_gst' : 'company_gst';
+
+        $sql = 'SELECT a.id AS account_id,
+                       a.row_id AS party_id,
+                       a.name AS account_name,
+                       p.`' . $partyNameCol . '` AS party_name,
+                       p.`' . $partyGstCol . '` AS gstin
+                FROM accounts a
+                LEFT JOIN `' . $partyTable . '` p ON p.id = a.row_id
+                WHERE a.module = :module
+                  AND a.row_id = :party_id
+                  AND (a.org_id = :org_id OR a.org_id = 0 OR a.org_id IS NULL)
+                  AND a.is_group = 0
+                  AND (a.status = 1 OR a.status IS NULL)
+                LIMIT 1';
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute([
+            'module' => $partyModule,
+            'party_id' => $partyId,
+            'org_id' => $orgId,
+        ]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    }
+
+    private function resolveOrganisationName(int $orgId): string
+    {
+        if ($orgId <= 0) {
+            return 'Organisation';
+        }
+        $stmt = $this->db->prepare('SELECT firm_name FROM organisations WHERE id = ? LIMIT 1');
+        $stmt->execute([$orgId]);
+        $name = (string) ($stmt->fetchColumn() ?: 'Organisation');
+        return $name;
     }
 
     private function fetchAccountsSummary(int $orgId, string $search): array
@@ -152,18 +330,13 @@ class LedgersController extends Controller
                        jl.credit_amount,
                        jl.narration AS line_narration,
                    j.reference_module,
-                   j.reference_id,
-                       GROUP_CONCAT(DISTINCT otherAcc.name ORDER BY other.line_no SEPARATOR ", ") AS counterpart,
-                       MIN(jl.line_no) AS line_order
+                   j.reference_id
                 FROM journal_lines jl
                 INNER JOIN journals j ON j.id = jl.journal_id AND j.org_id = jl.org_id
-                LEFT JOIN journal_lines other ON other.journal_id = jl.journal_id AND other.org_id = jl.org_id AND other.id <> jl.id
-                LEFT JOIN accounts otherAcc ON other.account_id = otherAcc.id
                 WHERE jl.org_id = :org_id
                   AND jl.account_id = :account_id
                   AND j.voucher_date BETWEEN :from_date AND :to_date
-                GROUP BY jl.id, j.voucher_date, j.voucher_number, j.voucher_type, j.narration, jl.debit_amount, jl.credit_amount, jl.narration
-                ORDER BY j.voucher_date, j.voucher_number, line_order';
+                ORDER BY j.voucher_date, j.voucher_number, jl.line_no';
         $stmt = $this->db->prepare($sql);
         $stmt->execute([
             'org_id' => $orgId,
@@ -172,32 +345,75 @@ class LedgersController extends Controller
             'to_date' => $toDate,
         ]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $journalIds = array_values(array_unique(array_map(static fn($row) => (int)$row['journal_id'], $rows)));
+        $linesByJournal = $this->fetchJournalLinesByJournalIds($orgId, $journalIds);
+
         $entries = [];
         foreach ($rows as $row) {
+            $journalId = (int)$row['journal_id'];
+            $ownLineId = (int)$row['id'];
+            $counterpartLines = [];
+            foreach ($linesByJournal[$journalId] ?? [] as $line) {
+                if ((int)$line['id'] === $ownLineId) {
+                    continue;
+                }
+                $counterpartLines[] = [
+                    'account_name' => $line['account_name'] !== null && $line['account_name'] !== '' ? $line['account_name'] : 'Adjustment',
+                    'debit_amount' => (float)$line['debit_amount'],
+                    'credit_amount' => (float)$line['credit_amount'],
+                ];
+            }
             $entries[] = [
-                'journal_id' => (int)$row['journal_id'],
+                'journal_id' => $journalId,
                 'line_no' => (int)$row['line_no'],
                 'voucher_date' => $row['voucher_date'],
                 'voucher_number' => $row['voucher_number'],
                 'voucher_type' => $row['voucher_type'],
-                'particulars' => $this->buildParticulars($row),
+                'particulars' => $this->buildParticulars($row, $counterpartLines),
                 'narration' => $row['line_narration'] ?: $row['voucher_narration'],
                 'debit_amount' => (float)$row['debit_amount'],
                 'credit_amount' => (float)$row['credit_amount'],
                 'reference_module' => $row['reference_module'],
                 'reference_id' => $row['reference_id'],
                 'reference_link' => $this->buildReferenceLink($row['reference_module'], $row['reference_id']),
+                'counterpart_lines' => $counterpartLines,
             ];
         }
         return $entries;
     }
 
-    private function buildParticulars(array $row): string
+    private function fetchJournalLinesByJournalIds(int $orgId, array $journalIds): array
     {
-        $counterpart = trim((string)($row['counterpart'] ?? ''));
-        if ($counterpart === '') {
-            $counterpart = 'Adjustment';
+        if (empty($journalIds)) {
+            return [];
         }
+        $placeholders = implode(',', array_fill(0, count($journalIds), '?'));
+        $sql = 'SELECT jl.id, jl.journal_id, jl.debit_amount, jl.credit_amount, jl.line_no, a.name AS account_name
+                FROM journal_lines jl
+                LEFT JOIN accounts a ON a.id = jl.account_id
+                WHERE jl.org_id = ? AND jl.journal_id IN (' . $placeholders . ')
+                ORDER BY jl.journal_id, jl.line_no';
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute(array_merge([$orgId], $journalIds));
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $grouped = [];
+        foreach ($rows as $row) {
+            $grouped[(int)$row['journal_id']][] = $row;
+        }
+        return $grouped;
+    }
+
+    private function buildParticulars(array $row, array $counterpartLines): string
+    {
+        $names = [];
+        foreach ($counterpartLines as $line) {
+            $name = trim((string)($line['account_name'] ?? ''));
+            if ($name !== '' && !in_array($name, $names, true)) {
+                $names[] = $name;
+            }
+        }
+        $counterpart = !empty($names) ? implode(', ', $names) : 'Adjustment';
         $prefix = ((float)$row['debit_amount'] > 0) ? 'To ' : 'By ';
         return $prefix . $counterpart;
     }
@@ -240,6 +456,47 @@ class LedgersController extends Controller
             return $value;
         }
         return $fallback;
+    }
+
+    private function parseAmount(string $value): ?float
+    {
+        $normalized = str_replace(',', '', $value);
+        if ($normalized === '' || !is_numeric($normalized)) {
+            return null;
+        }
+        return round((float)$normalized, 2);
+    }
+
+    private function redirectToLedger(
+        int $accountId,
+        string $fromDate,
+        string $toDate,
+        string $search,
+        string $status,
+        string $message
+    ): void {
+        $query = '?model=ledgers&action=index';
+        if ($accountId > 0) {
+            $query .= '&account_id=' . rawurlencode((string)$accountId);
+        }
+        if ($fromDate !== '') {
+            $query .= '&from_date=' . rawurlencode($fromDate);
+        }
+        if ($toDate !== '') {
+            $query .= '&to_date=' . rawurlencode($toDate);
+        }
+        if ($search !== '') {
+            $query .= '&search=' . rawurlencode($search);
+        }
+        if ($status !== '') {
+            $query .= '&status=' . rawurlencode($status);
+        }
+        if ($message !== '') {
+            $query .= '&message=' . rawurlencode($message);
+        }
+
+        header('Location: ' . $query);
+        exit;
     }
 
 }

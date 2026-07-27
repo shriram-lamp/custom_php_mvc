@@ -65,4 +65,23 @@ class VoucherRepository extends BaseRepository
         $stmt->execute($params);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
+
+    public function updateCore(int $id, int $orgId, array $data): void
+    {
+        $stmt = $this->db->prepare('UPDATE vouchers SET voucher_date = :voucher_date, narration = :narration, reference_no = :reference_no, total_amount = :total_amount WHERE id = :id AND org_id = :org_id');
+        $stmt->execute([
+            'voucher_date' => $data['voucher_date'],
+            'narration' => $data['narration'] ?? null,
+            'reference_no' => $data['reference_no'] ?? null,
+            'total_amount' => $data['total_amount'] ?? 0,
+            'id' => $id,
+            'org_id' => $orgId,
+        ]);
+    }
+
+    public function delete(int $id, int $orgId): void
+    {
+        $stmt = $this->db->prepare('DELETE FROM vouchers WHERE id = :id AND org_id = :org_id');
+        $stmt->execute(['id' => $id, 'org_id' => $orgId]);
+    }
 }
